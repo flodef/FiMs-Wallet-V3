@@ -13,10 +13,12 @@ import {
   type PortfolioPricing,
   PortfolioPricingContext,
 } from '@workspace/feature-portfolio/data-access/portfolio-pricing'
-import { useTranslation } from '@workspace/i18n'
+import { bigIntToDecimal } from '@workspace/solana-client/big-int-to-decimal'
+import { MINT_EURC, MINT_PYUSD, MINT_USDC, MINT_USDS, MINT_USDT, NATIVE_MINT } from '@workspace/solana-client/constants'
 import { fimsRetrySession, getFimsSessionFailure, onFimsSessionFailure } from '@workspace/solana-client/fims-session'
-import { Button } from '@workspace/ui/components/button'
 import { UiCard } from '@workspace/ui/components/ui-card'
+import { UiLoader } from '@workspace/ui/components/ui-loader'
+import { ellipsify } from '@workspace/ui/lib/ellipsify'
 import { type ReactNode, useEffect, useMemo, useState } from 'react'
 import {
   useFimsEndpoint,
@@ -94,10 +96,12 @@ export function FimsPortfolioLedgerProvider({ children }: { children: ReactNode 
   return <PortfolioLedgerContext.Provider value={FimsLedgerSource}>{children}</PortfolioLedgerContext.Provider>
 }
 
-// Member summary tile injected at the top of the portfolio tokens tab: the
-// member's invested / current value / P&L, shown only for member accounts.
-function FimsMemberHeaderSource({ address }: PortfolioMemberHeaderProps) {
-  const { t } = useTranslation('fims')
+const STABLE_MINTS = new Set<string>([MINT_EURC, MINT_PYUSD, MINT_USDC, MINT_USDS, MINT_USDT])
+
+// Portfolio visuals injected at the top of the tokens tab. Allocation and
+// risk are computed from the whole on-chain wallet, while the member summary
+// only gates the protocol gains bar and performance chart.
+function FimsMemberHeaderSource({ address, balances, balancesLoading }: PortfolioMemberHeaderProps) {
   const account = useAccountActive()
   const apiEndpoint = useFimsEndpoint()
   const queryClient = useQueryClient()
@@ -115,34 +119,60 @@ function FimsMemberHeaderSource({ address }: PortfolioMemberHeaderProps) {
   const summary = useFimsMemberSummary(member?.id, account)
   const historic = useFimsUserHistoric(member?.id, account)
   const tokens = useFimsTokens()
-  // A private member can disappear behind the anonymous fallback when the
-  // sign-in was declined or rejected. Surface the recovery action instead of
-  // silently rendering no member header at all.
-  if (account && sessionFailure && (!member || !summary.data)) {
+  const assets = useMemo(
+    () =>
+      balances.flatMap((item) => {
+        if (item.valueEur === null || item.valueEur <= 0) return []
+        const amount = bigIntToDecimal(item.balance, item.decimals)
+        const token = (tokens.data ?? []).find((candidate) => candidate.address === item.mint)
+        return [
+          {
+            mint: item.mint,
+            priceEur: amount > 0 ? item.valueEur / amount : null,
+            symbol: item.mint === NATIVE_MINT ? 'SOL' : (item.metadata?.symbol ?? ellipsify(item.mint)),
+            valueEur: item.valueEur,
+            volatility: STABLE_MINTS.has(item.mint) ? 0 : (token?.volatility ?? null),
+          },
+        ]
+      }),
+    [balances, tokens.data],
+  )
+
+  if (balancesLoading) {
     return (
-      <UiCard title={t(($) => $.sessionLoginTitle)}>
-        <div className="space-y-3">
-          <p className="text-muted-foreground text-sm">{t(($) => $.sessionLoginBody)}</p>
-          <p className="text-muted-foreground text-xs">{sessionFailure.reason}</p>
-          <Button
-            onClick={() => {
-              fimsRetrySession(apiEndpoint, account.publicKey)
-              setSessionFailure(null)
-              void queryClient.invalidateQueries({ queryKey: ['fims'] })
-            }}
-            size="sm"
-          >
-            {t(($) => $.sessionLoginAction)}
-          </Button>
+      <UiCard>
+        <div className="flex justify-center py-6">
+          <UiLoader />
         </div>
       </UiCard>
     )
   }
-  if (!member || !summary.data) return null
+
+  // A private member can disappear behind the anonymous fallback when the
+  // sign-in was declined or rejected. Keep the recovery action in place of
+  // the member-only gains bar while the wallet-wide visuals remain visible.
+  const sessionRecovery =
+    account && sessionFailure && (!member || !summary.data)
+      ? {
+          action: () => {
+            fimsRetrySession(apiEndpoint, account.publicKey)
+            setSessionFailure(null)
+            void queryClient.invalidateQueries({ queryKey: ['fims'] })
+          },
+          reason: sessionFailure.reason,
+        }
+      : undefined
+
   return (
-    <UiCard title={member.name}>
-      <FimsUiMemberSummary summary={summary.data} />
-      <FimsUiPortfolioExtras historic={historic.data ?? []} summary={summary.data} tokens={tokens.data ?? []} />
+    <UiCard title={member?.name}>
+      {member && summary.data ? <FimsUiMemberSummary summary={summary.data} /> : null}
+      <FimsUiPortfolioExtras
+        assets={assets}
+        historic={historic.data ?? []}
+        sessionRecovery={sessionRecovery}
+        summary={member ? (summary.data ?? undefined) : undefined}
+        tokens={tokens.data ?? []}
+      />
     </UiCard>
   )
 }

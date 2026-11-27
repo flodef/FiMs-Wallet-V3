@@ -19,7 +19,13 @@ import { PortfolioUiTokenBalancesSkeleton } from './ui/portfolio-ui-token-balanc
 export function PortfolioFeatureTabTokens({ address, network }: { address: Address; network: Network }) {
   const { t } = useTranslation('portfolio')
   const pricing = usePortfolioPricing()
-  const { isError, isPartial, items: balances, refetch } = useGetTokenBalancesState({ address, network })
+  const {
+    isError,
+    isLoading: isLoadingBalances,
+    isPartial,
+    items: balances,
+    refetch,
+  } = useGetTokenBalancesState({ address, network })
   const { data: dataWalletInfo, isLoading: isLoadingWalletInfo } = useGetAccountInfo({
     address,
     network,
@@ -33,7 +39,7 @@ export function PortfolioFeatureTabTokens({ address, network }: { address: Addre
     <div className="space-y-2 px-2 md:space-y-6 md:px-0">
       {isLoadingWalletInfo ? <PortfolioUiBalanceSkeleton /> : <PortfolioUiBalance balance={totalBalance} />}
 
-      <PortfolioMemberHeader address={address} />
+      <PortfolioMemberHeader address={address} balances={balances} balancesLoading={isLoadingBalances} />
 
       <PortfolioUiAccountButtons />
 

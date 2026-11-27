@@ -45,7 +45,7 @@ export function useGetTokenBalancesState({ address, network }: { address: Addres
   }, [tokenAccounts])
 
   const metadata = useGetTokenMetadataJupiter(mints)
-  const isLoading = balanceQuery.isLoading || tokenAccountsQuery.isLoading
+  const isLoading = balanceQuery.isLoading || tokenAccountsQuery.isLoading || metadata.isLoading
 
   const items = useMemo(
     () =>

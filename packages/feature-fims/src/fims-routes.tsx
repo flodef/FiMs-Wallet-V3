@@ -25,6 +25,9 @@ export default function FimsRoutes() {
       <UiTabRoutes
         basePath="/fims"
         className="mb-4 items-center lg:mb-6"
+        // Account, swap and community have dedicated bottom-nav entries;
+        // the Plus hub opens on its first otherwise-unreachable section.
+        redirectPath="tontine"
         tabs={[
           {
             element: <FimsFeatureMember account={account} />,

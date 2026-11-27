@@ -2,6 +2,7 @@ import {
   LucideActivity,
   LucideAlertTriangle,
   LucideArrowDown,
+  LucideArrowLeftRight,
   LucideArrowUp,
   LucideBookmarkMinus,
   LucideBookmarkPlus,
@@ -26,6 +27,7 @@ import {
   LucideImage,
   LucideImport,
   LucideKeyRound,
+  LucideLayoutDashboard,
   LucideLetterText,
   LucideLifeBuoy,
   LucideMoreVertical,
@@ -37,6 +39,7 @@ import {
   LucidePieChart,
   LucidePlus,
   type LucideProps,
+  LucideReceiptText,
   LucideRefreshCcw,
   LucideSave,
   LucideSearch,
@@ -72,6 +75,7 @@ export type UiIconName =
   | 'coins'
   | 'copy'
   | 'copyCheck'
+  | 'dashboard'
   | 'delete'
   | 'derive'
   | 'edit'
@@ -87,6 +91,7 @@ export type UiIconName =
   | 'help'
   | 'menu'
   | 'mnemonic'
+  | 'more'
   | 'network'
   | 'plus'
   | 'portfolio'
@@ -96,7 +101,9 @@ export type UiIconName =
   | 'settings'
   | 'sidebar'
   | 'sidebarClose'
+  | 'swap'
   | 'tools'
+  | 'transactions'
   | 'upload'
   | 'wallet'
   | 'watch'
@@ -122,6 +129,7 @@ const uiIconMap = new Map<UiIconName, UiIconLucide>()
   .set('coins', LucideCoins)
   .set('copy', LucideCopy)
   .set('copyCheck', LucideCopyCheck)
+  .set('dashboard', LucideLayoutDashboard)
   .set('delete', LucideTrash)
   .set('derive', LucideLetterText)
   .set('edit', LucidePencil)
@@ -137,6 +145,7 @@ const uiIconMap = new Map<UiIconName, UiIconLucide>()
   .set('key', LucideKeyRound)
   .set('menu', LucideMoreVertical)
   .set('mnemonic', LucideNotepadText)
+  .set('more', LucideMoreVertical)
   .set('network', LucideNetwork)
   .set('plus', LucidePlus)
   .set('portfolio', LucidePieChart)
@@ -146,7 +155,9 @@ const uiIconMap = new Map<UiIconName, UiIconLucide>()
   .set('sidebarClose', LucidePanelRightClose)
   .set('search', LucideSearch)
   .set('settings', LucideSettings)
+  .set('swap', LucideArrowLeftRight)
   .set('tools', LucideHammer)
+  .set('transactions', LucideReceiptText)
   .set('upload', LucideUploadCloud)
   .set('wallet', LucideWallet2)
   .set('watch', LucideEye)

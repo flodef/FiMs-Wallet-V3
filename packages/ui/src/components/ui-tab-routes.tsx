@@ -16,18 +16,20 @@ export interface UiTabRoute {
 
 export function UiTabRoutes({
   basePath,
+  redirectPath,
   tabs,
   ...props
 }: {
   basePath: string
+  redirectPath?: string
   tabs: UiTabRoute[]
 } & Omit<ComponentProps<typeof Tabs>, 'activationMode' | 'children' | 'onValueChange' | 'value'>) {
   const navigate = useNavigate()
   const location = useLocation()
   // Set the active tab based on matching the location pathname with the tab path
   const activeTab = tabs.find((tab) => location.pathname.startsWith(`${basePath}/${tab.path}`))?.path
-  // Set default redirect route to the first tab
-  const redirect = tabs[0]?.path !== '' ? tabs[0]?.path : undefined
+  // Set the default redirect route, normally to the first tab
+  const redirect = redirectPath ?? (tabs[0]?.path !== '' ? tabs[0]?.path : undefined)
 
   return (
     <>

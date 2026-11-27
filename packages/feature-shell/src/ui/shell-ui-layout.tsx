@@ -5,12 +5,19 @@ import { FimsFeatureGasTopup } from '@workspace/feature-fims/fims-feature-gas-to
 import { FimsFeatureRentReclaim } from '@workspace/feature-fims/fims-feature-rent-reclaim'
 import { FimsFeatureSolExcess } from '@workspace/feature-fims/fims-feature-sol-excess'
 import { useTranslation } from '@workspace/i18n'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@workspace/ui/components/dropdown-menu'
 import { UiIcon } from '@workspace/ui/components/ui-icon'
 import type { UiIconName } from '@workspace/ui/components/ui-icon-map'
 import { getColorByName } from '@workspace/ui/lib/get-initials-colors'
 import { cn } from '@workspace/ui/lib/utils'
 import { useMemo } from 'react'
-import { NavLink, Outlet } from 'react-router'
+import { NavLink, Outlet, useLocation, useNavigate } from 'react-router'
+import { isShellNavLinkActive } from './shell-nav.ts'
 import { ShellUiBetaBanner } from './shell-ui-beta-banner.tsx'
 import { ShellUiCommandMenu } from './shell-ui-command-menu.tsx'
 import { ShellUiHelpDemo } from './shell-ui-help-demo.tsx'
@@ -30,14 +37,38 @@ export function ShellUiLayout() {
   const { border } = useMemo(() => getColorByName(activeNetwork.color ?? 'green'), [activeNetwork])
   const { t } = useTranslation('shell')
   const isAdmin = useIsAdmin()
+  const { pathname } = useLocation()
+  const navigate = useNavigate()
   const links: ShellLayoutLink[] = [
+    { icon: 'dashboard', label: t(($) => $.labelDashboard), to: '/fims/community' },
     { icon: 'portfolio', label: t(($) => $.labelPortfolio), to: '/portfolio' },
-    { icon: 'handCoins', label: t(($) => $.labelFims), to: '/fims' },
+    { icon: 'transactions', label: t(($) => $.labelMyTransactions), to: '/fims/account' },
+    { icon: 'swap', label: t(($) => $.labelSwap), to: '/fims/swap' },
     { icon: 'activity', label: t(($) => $.labelActivity), to: '/portfolio/activity' },
+    { icon: 'more', label: t(($) => $.labelMore), to: '/fims' },
     // Raw protocol tooling is admin-only — not a place for regular users.
     ...(isAdmin ? [{ icon: 'tools' as const, label: t(($) => $.labelTools), to: '/tools' }] : []),
     { icon: 'settings', label: t(($) => $.labelSettings), to: '/settings' },
   ]
+  const mobileLinks = links.slice(0, 4)
+  const overflowLinks = links.slice(4)
+  const overflowActive = overflowLinks.some(({ to }) => isShellNavLinkActive(pathname, to))
+
+  const navLink = ({ icon, label, to }: ShellLayoutLink) => (
+    <NavLink
+      className={() =>
+        cn('flex min-w-0 flex-1 flex-col items-center gap-1 pt-2 pb-1 text-[10px] md:gap-2 md:text-md', {
+          'bg-primary/15 font-semibold text-primary': isShellNavLinkActive(pathname, to),
+        })
+      }
+      key={to}
+      prefetch="viewport"
+      to={to}
+    >
+      <UiIcon className="size-4 shrink-0 md:size-6" icon={icon} />
+      <span className="max-w-full text-center leading-tight md:truncate">{label}</span>
+    </NavLink>
+  )
 
   return (
     <div className="relative flex h-full flex-col items-stretch justify-between">
@@ -79,22 +110,29 @@ export function ShellUiLayout() {
       <main className="flex-1 overflow-y-auto p-1 md:p-2 lg:p-4">
         <Outlet />
       </main>
-      <footer className="flex items-center justify-between bg-secondary/30 pb-[env(safe-area-inset-bottom)]">
-        {links.map(({ icon, label, to }) => (
-          <NavLink
-            className={({ isActive }) =>
-              cn('flex flex-1 flex-col items-center gap-1 truncate pt-2 pb-1 text-xs md:gap-2 md:text-md', {
-                'bg-primary/15 font-semibold text-primary': isActive,
-              })
-            }
-            key={to}
-            prefetch="viewport"
-            to={to}
-          >
-            <UiIcon className="size-4 md:size-6" icon={icon} />
-            {label}
-          </NavLink>
-        ))}
+      <footer className="bg-secondary/30 pb-[env(safe-area-inset-bottom)]">
+        <nav className="hidden items-center justify-between md:flex">{links.map(navLink)}</nav>
+        <nav className="flex items-center justify-between md:hidden">
+          {mobileLinks.map(navLink)}
+          <DropdownMenu>
+            <DropdownMenuTrigger
+              className={cn('flex min-w-0 flex-1 flex-col items-center gap-1 pt-2 pb-1 text-[10px]', {
+                'bg-primary/15 font-semibold text-primary': overflowActive,
+              })}
+            >
+              <UiIcon className="size-4 shrink-0" icon="more" />
+              <span className="max-w-full text-center leading-tight">{t(($) => $.labelMore)}</span>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" side="top">
+              {overflowLinks.map(({ icon, label, to }) => (
+                <DropdownMenuItem key={to} onSelect={() => void navigate(to)}>
+                  <UiIcon className="size-4" icon={icon} />
+                  {to === '/fims' ? t(($) => $.labelFims) : label}
+                </DropdownMenuItem>
+              ))}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </nav>
       </footer>
     </div>
   )
