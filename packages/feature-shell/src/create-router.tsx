@@ -11,6 +11,7 @@ import {
   FimsPortfolioMemberHeaderProvider,
   FimsPortfolioPricingProvider,
 } from '@workspace/feature-fims/fims-portfolio-pricing-provider'
+import { FimsSessionFailureToaster } from '@workspace/feature-fims/fims-session-failure-toaster'
 import { FimsUiVersionNotes } from '@workspace/feature-fims/fims-ui-version-notes'
 import { DemoTour } from '@workspace/feature-onboarding/demo/demo-tour'
 import { UiErrorBoundary } from '@workspace/ui/components/ui-error-boundary'
@@ -55,6 +56,7 @@ export function createRouter(ctx: AppContext) {
               <Outlet />
               <DemoTour />
               <FimsChainEvents />
+              <FimsSessionFailureToaster />
               <FimsUiVersionNotes />
             </FimsPortfolioMemberHeaderProvider>
           </FimsPortfolioPricingProvider>

@@ -27,9 +27,9 @@ const interpolate = (name: string) => `\${${name}}`
 
 describe('fims-messages', () => {
   describe('expected behavior', () => {
-    it('should keep the SIWS session message byte-identical between client and server', () => {
+    it('should keep the v2 session message byte-identical between client and server', () => {
       // ARRANGE
-      expect.assertions(6)
+      expect.assertions(7)
       const built = fimsSessionMessage('HOST', 'ADDR', 'NONCE', 'ISSUED')
       // Compare per LINE — the client builder concatenates several string
       // literals, so multi-line fragments are not contiguous in source but
@@ -49,13 +49,14 @@ describe('fims-messages', () => {
       // a swapped Nonce/Issued-At is a real signature-mismatch bug.
       const clientFn = CLIENT_API.match(/function fimsSessionMessage[\s\S]*?return \(([\s\S]*?)\)\n}/)?.[1] ?? ''
       for (const field of [
-        `URI: ${interpolate('host')}`,
-        `Nonce: ${interpolate('nonce')}`,
-        `Issued At: ${interpolate('issuedAt')}`,
+        `host: ${interpolate('host')}`,
+        `address: ${interpolate('address')}`,
+        `nonce: ${interpolate('nonce')}`,
+        `issued-at: ${interpolate('issuedAt')}`,
       ]) {
         expect(clientFn).toContain(field)
       }
-      expect(clientFn.indexOf('Nonce')).toBeLessThan(clientFn.indexOf('Issued At'))
+      expect(clientFn.indexOf('nonce')).toBeLessThan(clientFn.indexOf('issued-at'))
     })
 
     it('should keep the auth protocol prefixes identical on both sides', () => {

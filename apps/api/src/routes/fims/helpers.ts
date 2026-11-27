@@ -267,7 +267,7 @@ export const loadVotesWithResults = (signer: Option.Option<string>) =>
 
 // Prices feed ledger writes: a price older than the feed cadence is a free
 // option against the treasury, so conversions refuse to use it.
-export const PRICE_STALE_MS = 10 * 60 * 1000
+export const PRICE_STALE_MS = 20 * 60 * 1000
 
 // Wrapped-product circuit breakers (see wrappedTransfer): the operator price
 // may not jump more than this fraction away from the last ledger-implied

@@ -7,6 +7,7 @@ import { syncUserHistoric } from '../../../member-stats.js'
 import { syncPrices } from '../../../price-sync.js'
 import { AuthUnauthorized } from '../../../services/auth/service.js'
 import { cronAuthorized, runStrategyPass, strategyHealth } from '../../../strategy-delegate.js'
+import { syncTokenPrices } from '../../../token-price-sync.js'
 import { reconcileTontineDonations } from '../../../tontine-reconcile.js'
 import { processQueuedRedeems } from '../../../wrapped-reconcile.js'
 import { ChainUnavailable } from '../api.js'
@@ -62,6 +63,20 @@ export const handleStrategyDelegateRun = () =>
       catch: (cause) => new ChainUnavailable({ reason: cause instanceof Error ? cause.message : 'price sync failed' }),
       try: () => syncPrices(db),
     }).pipe(Effect.catchAll((error) => Effect.logWarning('price sync failed', error)))
+    // Live token valuations used by conversions and wrapped products —
+    // throttled to the 5-minute cron cadence inside syncTokenPrices. A feed
+    // failure must never fail the keeper pass.
+    yield* Effect.tryPromise({
+      catch: (cause) =>
+        new ChainUnavailable({ reason: cause instanceof Error ? cause.message : 'token price sync failed' }),
+      try: () => syncTokenPrices(db),
+    }).pipe(
+      Effect.tap((result) => {
+        const skipped = result.skipped.filter((reason) => reason !== 'throttled')
+        return skipped.length > 0 ? Effect.logWarning(`token price sync skipped: ${skipped.join('; ')}`) : Effect.void
+      }),
+      Effect.catchAll((error) => Effect.logWarning('token price sync failed', error)),
+    )
     // Rebuild the per-member monthly history from the ledger + price feed —
     // the external ETL that fed user_historic died; this keeps the perf
     // chart fresh and lets the freshness monitor mean something again.

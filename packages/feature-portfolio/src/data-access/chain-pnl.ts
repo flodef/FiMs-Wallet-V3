@@ -1,3 +1,4 @@
+import { MINT_EURC, MINT_PYUSD, MINT_USDC, MINT_USDS, MINT_USDT } from '@workspace/solana-client/constants'
 import type { ChainTransaction } from './chain-api.ts'
 
 // Per-token profit & loss from normalized on-chain history.
@@ -9,11 +10,13 @@ import type { ChainTransaction } from './chain-api.ts'
 // EURC counts at the 1 EUR = 1.125 USD convention used for reporting.
 
 const STABLE_USD_PER_UNIT: Record<string, number> = {
-  // USDC / USDT
-  EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v: 1,
-  Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB: 1,
-  // EURC
-  HzwqbKZw8HxMN6bF2yFZNrht3c2iXXcyKpuPu7vVYrt: 1.125,
+  // USD stables.
+  [MINT_USDC]: 1,
+  [MINT_USDT]: 1,
+  [MINT_PYUSD]: 1,
+  [MINT_USDS]: 1,
+  // EURC at the 1 EUR = 1.125 USD reporting convention.
+  [MINT_EURC]: 1.125,
 }
 
 export function stableUsdValue(mint: null | string, amount: number): number {

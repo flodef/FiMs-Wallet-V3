@@ -38,7 +38,7 @@ describe('get-activity', () => {
       const result = await getActivity(client, { address: accountAddress })
 
       // ASSERT
-      expect(getSignaturesForAddress).toHaveBeenCalledWith(accountAddress)
+      expect(getSignaturesForAddress).toHaveBeenCalledWith(accountAddress, { limit: 50 })
       expect(send).toHaveBeenCalledWith()
       expect(result).toBe(activity)
     })

@@ -1,3 +1,4 @@
+import { useQueryClient } from '@tanstack/react-query'
 import { useAccountActive } from '@workspace/db-react/use-account-active'
 import {
   PortfolioLedgerContext,
@@ -12,9 +13,13 @@ import {
   type PortfolioPricing,
   PortfolioPricingContext,
 } from '@workspace/feature-portfolio/data-access/portfolio-pricing'
+import { useTranslation } from '@workspace/i18n'
+import { fimsRetrySession, getFimsSessionFailure, onFimsSessionFailure } from '@workspace/solana-client/fims-session'
+import { Button } from '@workspace/ui/components/button'
 import { UiCard } from '@workspace/ui/components/ui-card'
-import { type ReactNode, useMemo } from 'react'
+import { type ReactNode, useEffect, useMemo, useState } from 'react'
 import {
+  useFimsEndpoint,
   useFimsMember,
   useFimsMemberSummary,
   useFimsTokens,
@@ -92,11 +97,47 @@ export function FimsPortfolioLedgerProvider({ children }: { children: ReactNode 
 // Member summary tile injected at the top of the portfolio tokens tab: the
 // member's invested / current value / P&L, shown only for member accounts.
 function FimsMemberHeaderSource({ address }: PortfolioMemberHeaderProps) {
+  const { t } = useTranslation('fims')
   const account = useAccountActive()
+  const apiEndpoint = useFimsEndpoint()
+  const queryClient = useQueryClient()
+  const [sessionFailure, setSessionFailure] = useState(() =>
+    account ? getFimsSessionFailure(apiEndpoint, account.publicKey) : null,
+  )
+  useEffect(() => {
+    setSessionFailure(account ? getFimsSessionFailure(apiEndpoint, account.publicKey) : null)
+    if (!account) return
+    return onFimsSessionFailure((failure) => {
+      if (failure.address === account.publicKey) setSessionFailure(failure)
+    })
+  }, [account, apiEndpoint])
   const { member } = useFimsMember(address, account)
   const summary = useFimsMemberSummary(member?.id, account)
   const historic = useFimsUserHistoric(member?.id, account)
   const tokens = useFimsTokens()
+  // A private member can disappear behind the anonymous fallback when the
+  // sign-in was declined or rejected. Surface the recovery action instead of
+  // silently rendering no member header at all.
+  if (account && sessionFailure && (!member || !summary.data)) {
+    return (
+      <UiCard title={t(($) => $.sessionLoginTitle)}>
+        <div className="space-y-3">
+          <p className="text-muted-foreground text-sm">{t(($) => $.sessionLoginBody)}</p>
+          <p className="text-muted-foreground text-xs">{sessionFailure.reason}</p>
+          <Button
+            onClick={() => {
+              fimsRetrySession(apiEndpoint, account.publicKey)
+              setSessionFailure(null)
+              void queryClient.invalidateQueries({ queryKey: ['fims'] })
+            }}
+            size="sm"
+          >
+            {t(($) => $.sessionLoginAction)}
+          </Button>
+        </div>
+      </UiCard>
+    )
+  }
   if (!member || !summary.data) return null
   return (
     <UiCard title={member.name}>

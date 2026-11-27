@@ -296,12 +296,28 @@ export const SESSION_RENEW_MS = 12 * 60 * 60 * 1000
 export const MAX_SESSIONS_PER_ADDRESS = 5
 
 /**
- * Canonical Sign-In-With-Solana message the client signs to mint a session.
+ * Canonical sign-in message the client signs to mint a session.
  * The server rebuilds it from the fields in the request body — the message
  * text itself is never trusted (an injected statement/URI could otherwise
  * turn the session signature into a consent for something else).
  */
 export function fimsSessionMessage(host: string, address: string, nonce: string, issuedAt: string): string {
+  // v2 is deliberately NOT SIWS-shaped: wallets that parse SIWS may rewrite
+  // what they sign. This copy must stay byte-identical with the client builder
+  // in packages/solana-client/src/fims-session.ts.
+  return (
+    'fims-wallet-v3 sign-in\n' +
+    `host: ${host}\n` +
+    `address: ${address}\n` +
+    `nonce: ${nonce}\n` +
+    `issued-at: ${issuedAt}\n` +
+    'Signs you in to the FiMs API for 24 hours. This does not authorize transactions.'
+  )
+}
+
+// v1: the SIWS-shaped challenge used before wallet incompatibilities were
+// understood. Keep accepting it while deployed clients roll forward.
+function fimsSessionMessageV1(host: string, address: string, nonce: string, issuedAt: string): string {
   return (
     `${host} wants you to sign in with your Solana account:\n` +
     `${address}\n\n` +
@@ -320,11 +336,11 @@ export function fimsSessionMessage(host: string, address: string, nonce: string,
 // Accept it so a stale SPA keeps working until its next reload — the expiry
 // that matters is server-side anyway.
 function fimsSessionMessageLegacy(host: string, address: string, nonce: string, issuedAt: string): string {
-  return fimsSessionMessage(host, address, nonce, issuedAt).replace('for 24 hours', 'for 7 days')
+  return fimsSessionMessageV1(host, address, nonce, issuedAt).replace('for 24 hours', 'for 7 days')
 }
 
 /**
- * POST /fims/session: verify a fresh SIWS signature and mint a bearer token.
+ * POST /fims/session: verify a fresh sign-in signature and mint a bearer token.
  * `issuedAt` must be within the signature skew window (freshness = replay
  * protection without a server-issued nonce round-trip), and the signature
  * is burned in used_signatures so the same login cannot be replayed.
@@ -339,7 +355,15 @@ export function createSession(
     signedMessage?: null | string | undefined
   },
 ) {
-  return Effect.gen(function* () {
+  let signedMessageBytes = 0
+  if (body.signedMessage) {
+    try {
+      signedMessageBytes = b64ToBytes(body.signedMessage).length
+    } catch {
+      signedMessageBytes = 0
+    }
+  }
+  const effect = Effect.gen(function* () {
     const fail = (reason: string) => Effect.fail(new AuthUnauthorized({ reason }))
     const issuedAt = Date.parse(body.issuedAt)
     if (!Number.isFinite(issuedAt) || Math.abs(Date.now() - issuedAt) > MAX_SKEW_MS)
@@ -358,10 +382,20 @@ export function createSession(
       catch: () => new AuthUnauthorized({ reason: 'malformed signature or address' }),
       try: () => {
         const canonical = new TextEncoder().encode(fimsSessionMessage(host, body.address, body.nonce, body.issuedAt))
+        const v1 = new TextEncoder().encode(fimsSessionMessageV1(host, body.address, body.nonce, body.issuedAt))
         const legacy = new TextEncoder().encode(fimsSessionMessageLegacy(host, body.address, body.nonce, body.issuedAt))
-        const content = signedBytes ?? canonical
-        const textValid = canonicalWithin(content, canonical) || canonicalWithin(content, legacy)
-        return textValid && ed25519.verify(signature, content, publicKey)
+        // Raw signers do not forward signedMessage: try each accepted
+        // canonical generation as the signed content. Wallets that rewrite
+        // bytes DO forward them, and those bytes still must embed one of the
+        // canonical challenges contiguously.
+        if (!signedBytes) {
+          return [canonical, v1, legacy].some((candidate) => ed25519.verify(signature, candidate, publicKey))
+        }
+        const textValid =
+          canonicalWithin(signedBytes, canonical) ||
+          canonicalWithin(signedBytes, v1) ||
+          canonicalWithin(signedBytes, legacy)
+        return textValid && ed25519.verify(signature, signedBytes, publicKey)
       },
     })
     if (!valid) return yield* fail('bad signature')
@@ -408,6 +442,15 @@ export function createSession(
     }).pipe(Effect.ignoreLogged)
     return { expiresAt, token }
   })
+  return effect.pipe(
+    // Every authentication rejection is visible server-side with only a
+    // short address prefix and challenge length — never signature or token.
+    Effect.catchTag('AuthUnauthorized', (error) =>
+      Effect.logWarning(
+        `session rejected: address ${body.address.slice(0, 6)} reason ${error.reason} signedMessageBytes ${signedMessageBytes}`,
+      ).pipe(Effect.zipRight(Effect.fail(error))),
+    ),
+  )
 }
 
 /** DELETE /fims/session: revoke the bearer session carried in the request. */

@@ -54,7 +54,7 @@ export * from './api-schemas.js'
 export class FimsApi extends HttpApiGroup.make('Fims')
   .add(
     HttpApiEndpoint.post('createSession', '/fims/session')
-      .annotate(OpenApi.Summary, 'Sign in — mint a bearer session from a SIWS signature')
+      .annotate(OpenApi.Summary, 'Sign in — mint a bearer session from a sign-in signature')
       .setPayload(CreateSessionBody)
       .addSuccess(Session)
       .addError(AuthUnauthorized, { status: 401 })

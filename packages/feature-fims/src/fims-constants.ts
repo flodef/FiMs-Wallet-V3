@@ -1,3 +1,5 @@
+import { MINT_EURC, MINT_PYUSD, MINT_USDC, MINT_USDS, MINT_USDT } from '@workspace/solana-client/constants'
+
 // FiMs treasury wallet — public, safe to embed in the bundle.
 export const FIMS_TREASURY_ADDRESS = '58kZBjjtHShTtXFmygr3ZT8VSU4dH28PanRAdouHbToh'
 
@@ -24,18 +26,18 @@ export const FIMS_KNOWN_MINTS: Readonly<Record<string, string>> = {
   cbBTC: 'cbbtcf3aa214zXHbiAZQwf4122FBYbraNdFqgw4iMij',
   DSOL: 'Dso1bDeDjCQxTrWHqUUi63oBvV7Mdm6WaobLbQ7gnPQ',
   ETH: '7vfCXTUXx5WJV5JADk17DUJ4ksgau7utNKj4b963voxs',
-  EURC: 'HzwqbKZw8HxMN6bF2yFZNrht3c2iXXzpKcFu7uBEDKtr',
+  EURC: MINT_EURC,
   FiMs: 'D84wZMJRoievKkRaquXXrYSMuU5mA46RznCSrJ9HSK1u',
   FLiP: 'FLiPpMfKenthVe7XHAE41msm5t63R5EwpUi5Swo5qjpN',
   FSOL: '6hoGUYo5VengrsRtyyvs2y7KPf4mwWdv7V8C7GJg6Uy',
   JLP: '27G8MtK7VtTcCHkpASjSDdkWWYfoqT6ggEuKidVJidD4',
   JUP: 'JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN',
   JUPSOL: 'jupSoLaHXQiZZTSfEWMTRRgpnyFm8f6sZdosWBjx93v',
-  PYUSD: '2b1kV6DkPAnxd5ixfnxCpjxmKwqjjaYmCZfHsFu24GXo',
+  PYUSD: MINT_PYUSD,
   SOL: 'So11111111111111111111111111111111111111112',
-  USDC: 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v',
-  USDS: 'USDSwr9ApdHk5bvJKMjzff41FfuX8bSxdKcR81vTwcA',
-  USDT: 'Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB',
+  USDC: MINT_USDC,
+  USDS: MINT_USDS,
+  USDT: MINT_USDT,
   xBTC: 'CtzPWv73Sn1dMGVU3ZtLv9yWSyUAanBni19YWDaznnkn',
   ZEC: 'A7bdiYdS5GjqGFtxf17ppRHtDKPkkRqbKtR27dxvQXaS',
 }

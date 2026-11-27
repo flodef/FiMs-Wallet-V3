@@ -2,21 +2,23 @@ import { getBase64Decoder, type MessagePartialSigner } from '@solana/kit'
 import { sameBytes, signContentBytes } from './sign-content.ts'
 
 // ---------------------------------------------------------------------------
-// SIWS bearer sessions — one signature per 24h instead of one per request.
+// Bearer sessions — one signature per 24h instead of one per request.
 // The message text is rebuilt byte-identically by the server (only the four
 // fields below travel over the wire). Shared by every API client (member and
 // chain reads) so a single wallet prompt covers all of them.
 // ---------------------------------------------------------------------------
 export function fimsSessionMessage(host: string, address: string, nonce: string, issuedAt: string): string {
+  // v2 is deliberately NOT a SIWS-shaped message: some wallets parse,
+  // validate or reformat SIWS before signing, which makes the signed bytes
+  // differ from the canonical challenge. Plain ASCII keeps the wallet from
+  // interpreting it as anything but opaque text.
   return (
-    `${host} wants you to sign in with your Solana account:\n` +
-    `${address}\n\n` +
-    'Signs you in to the FiMs API for 24 hours. This does not authorize transactions.\n\n' +
-    `URI: ${host}\n` +
-    'Version: 1\n' +
-    'Chain ID: solana\n' +
-    `Nonce: ${nonce}\n` +
-    `Issued At: ${issuedAt}`
+    'fims-wallet-v3 sign-in\n' +
+    `host: ${host}\n` +
+    `address: ${address}\n` +
+    `nonce: ${nonce}\n` +
+    `issued-at: ${issuedAt}\n` +
+    'Signs you in to the FiMs API for 24 hours. This does not authorize transactions.'
   )
 }
 
@@ -40,8 +42,65 @@ const mintCache = new Map<string, Promise<string>>()
 // compares before persisting — a token minted across a revoke dies unused.
 const mintEpoch = new Map<string, number>()
 
+export interface FimsSessionFailure {
+  address: string
+  reason: string
+  status: number
+}
+
+const SESSION_FAILURE_WINDOW_MS = 10 * 60 * 1000
+const failureCache = new Map<string, { failure: FimsSessionFailure; until: number }>()
+const failureListeners = new Set<(failure: FimsSessionFailure) => void>()
+
+export function onFimsSessionFailure(listener: (failure: FimsSessionFailure) => void): () => void {
+  failureListeners.add(listener)
+  return () => failureListeners.delete(listener)
+}
+
+export function getFimsSessionFailure(apiEndpoint: string, address: string): FimsSessionFailure | null {
+  const key = `${apiEndpoint}|${address}`
+  const entry = failureCache.get(key)
+  if (!entry) return null
+  if (entry.until <= Date.now()) {
+    failureCache.delete(key)
+    return null
+  }
+  return entry.failure
+}
+
+const recordSessionFailure = (key: string, address: string, error: unknown): void => {
+  // A mint spanning an explicit revoke is SUPPOSED to die unused — that is
+  // local session hygiene, not a wallet/server failure worth breaking on.
+  if (error instanceof SessionAuthError && error.message === 'session revoked') return
+  const failure: FimsSessionFailure = {
+    address,
+    reason: error instanceof Error ? error.message : String(error),
+    status: error instanceof SessionAuthError ? error.status : 0,
+  }
+  failureCache.set(key, { failure, until: Date.now() + SESSION_FAILURE_WINDOW_MS })
+  for (const listener of failureListeners) {
+    try {
+      listener(failure)
+    } catch {
+      // UI observers must never change the authentication outcome.
+    }
+  }
+}
+
+// Explicit user retry: clear the breaker AND the rejected/stale local token
+// state. Callers then invalidate their queries so exactly one new prompt is
+// issued by the next signed read.
+export function fimsRetrySession(apiEndpoint: string, address: string): void {
+  const key = `${apiEndpoint}|${address}`
+  failureCache.delete(key)
+  mintCache.delete(key)
+  fimsDropSession(apiEndpoint, address)
+}
+
 export async function fimsSessionToken(apiEndpoint: string, signer: MessagePartialSigner): Promise<string> {
   const key = `${apiEndpoint}|${signer.address}`
+  const blocked = getFimsSessionFailure(apiEndpoint, signer.address)
+  if (blocked) throw new SessionAuthError(blocked.status || 401, blocked.reason)
   const existing = sessionCache.get(key)
   if (existing) return existing
   const promise = (async () => {
@@ -61,11 +120,20 @@ export async function fimsSessionToken(apiEndpoint: string, signer: MessageParti
     }
     let minting = mintCache.get(key)
     if (!minting) {
-      minting = mintSession(apiEndpoint, signer, storedKey, key).finally(() => {
-        // Compare-and-delete: an older mint's finally must not evict the
-        // NEWER mint that a revoke/retry stored in the meantime.
-        if (mintCache.get(key) === minting) mintCache.delete(key)
-      })
+      minting = mintSession(apiEndpoint, signer, storedKey, key)
+        .then((token) => {
+          failureCache.delete(key)
+          return token
+        })
+        .catch((error) => {
+          recordSessionFailure(key, signer.address, error)
+          throw error
+        })
+        .finally(() => {
+          // Compare-and-delete: an older mint's finally must not evict the
+          // NEWER mint that a revoke/retry stored in the meantime.
+          if (mintCache.get(key) === minting) mintCache.delete(key)
+        })
       mintCache.set(key, minting)
     }
     return minting
@@ -74,6 +142,18 @@ export async function fimsSessionToken(apiEndpoint: string, signer: MessageParti
   })
   sessionCache.set(key, promise)
   return promise
+}
+
+const responseErrorReason = async (res: Response): Promise<string> => {
+  const text = await res.text()
+  try {
+    const parsed = JSON.parse(text) as { message?: unknown; reason?: unknown }
+    if (typeof parsed.reason === 'string') return parsed.reason
+    if (typeof parsed.message === 'string') return parsed.message
+  } catch {
+    // plain-text or empty error body
+  }
+  return text.slice(0, 200)
 }
 
 async function mintSession(
@@ -102,8 +182,7 @@ async function mintSession(
     method: 'POST',
   })
   if (!res.ok) {
-    const text = await res.text()
-    throw new SessionAuthError(res.status, text.slice(0, 200))
+    throw new SessionAuthError(res.status, await responseErrorReason(res))
   }
   const { expiresAt, token } = (await res.json()) as { expiresAt: string; token: string }
   if ((mintEpoch.get(key) ?? 0) !== epoch) {
@@ -148,6 +227,7 @@ export async function fimsRevokeSession(apiEndpoint: string, address: string): P
   // bump the epoch so its persist step self-revokes, and stop deduplicating
   // it (401 invalidation keeps mintCache: that is what shares the re-sign).
   const key = `${apiEndpoint}|${address}`
+  failureCache.delete(key)
   mintEpoch.set(key, (mintEpoch.get(key) ?? 0) + 1)
   mintCache.delete(key)
   const storedKey = `fims.session|${key}`
@@ -180,6 +260,7 @@ export function fimsClearAllSessions(): void {
   }
   sessionCache.clear()
   mintCache.clear()
+  failureCache.clear()
   try {
     const keys = Object.keys(localStorage).filter((key) => key.startsWith('fims.session|'))
     for (const key of keys) {

@@ -35,7 +35,7 @@ import {
 } from '@solana/kit'
 import { fetchMint, getCreateAssociatedTokenIdempotentInstruction } from '@solana-program/token'
 import { and, desc, eq, isNotNull, sql } from 'drizzle-orm'
-import { keeperLocks, prices, strategyOps, userHistoric } from './db/schema.js'
+import { keeperLocks, prices, strategyOps, tokens, userHistoric } from './db/schema.js'
 import type { Db } from './db/service.js'
 import { envInt } from './env.js'
 import { createBackendSigner } from './signer.js'
@@ -732,6 +732,17 @@ export async function strategyHealth(db: Db): Promise<StrategyHealth> {
   }
   if (!latestHistoric || now - latestHistoric.date.getTime() > FRESHNESS_MS) {
     issues.push(`user_historic stale: last ${latestHistoric?.date.toISOString().slice(0, 10) ?? 'never'}`)
+  }
+  // Live valuations have a much tighter freshness contract: conversions and
+  // wrapped mint/redeem depend on them within minutes, so half an hour of
+  // silence means the Jupiter keeper sync is broken.
+  const [latestToken] = await db
+    .select({ updatedAt: tokens.updatedAt })
+    .from(tokens)
+    .orderBy(desc(tokens.updatedAt))
+    .limit(1)
+  if (!latestToken || now - latestToken.updatedAt.getTime() > 30 * 60 * 1000) {
+    issues.push(`tokens stale: last ${latestToken?.updatedAt.toISOString() ?? 'never'}`)
   }
 
   // Jupiter quote probe: a retired swap endpoint used to break every

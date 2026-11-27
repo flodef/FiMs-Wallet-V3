@@ -113,3 +113,21 @@ describe('merge-ledger-flows', () => {
     })
   })
 })
+
+describe('stable-usd-value', () => {
+  describe('expected behavior', () => {
+    it('should value the canonical EURC mint as a stablecoin', async () => {
+      // ARRANGE
+      expect.assertions(2)
+      const { MINT_EURC } = await import('@workspace/solana-client/constants')
+      const { stableUsdValue } = await import('../src/data-access/chain-pnl.ts')
+
+      // ACT
+      const result = stableUsdValue(MINT_EURC, 1)
+
+      // ASSERT
+      expect(result).toBeGreaterThan(0)
+      expect(result).toBeCloseTo(1.125)
+    })
+  })
+})

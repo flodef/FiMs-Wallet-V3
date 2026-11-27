@@ -1,5 +1,6 @@
 // cspell:ignore unstub
 import type { KeyPairSigner } from '@solana/kit'
+import { fimsClearAllSessions } from '@workspace/solana-client/fims-session'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { FIMS_PAGE_SIZE, fimsGetAll, fimsSignedFetch, fimsSignedGet } from '../src/fims-api.ts'
 
@@ -24,6 +25,7 @@ function testSigner(signedContents?: Uint8Array[]): KeyPairSigner {
 
 describe('fims-signed-fetch', () => {
   beforeEach(() => {
+    fimsClearAllSessions()
     try {
       localStorage.clear()
     } catch {
@@ -36,7 +38,7 @@ describe('fims-signed-fetch', () => {
   })
 
   describe('expected behavior', () => {
-    it('should mint a SIWS session then send the bearer token', async () => {
+    it('should mint a v2 session then send the bearer token', async () => {
       // ARRANGE
       expect.assertions(5)
       const signedContents: Uint8Array[] = []
@@ -66,7 +68,7 @@ describe('fims-signed-fetch', () => {
       expect(headers['authorization']).toBe('Bearer tok-1')
     })
 
-    it('should sign a SIWS message bound to the api host', async () => {
+    it('should sign a v2 message bound to the api host', async () => {
       // ARRANGE
       expect.assertions(1)
       const signedContents: Uint8Array[] = []
@@ -82,7 +84,7 @@ describe('fims-signed-fetch', () => {
 
       // ASSERT
       const message = new TextDecoder().decode(signedContents[0])
-      expect(message).toContain('api.example.com wants you to sign in with your Solana account:\n')
+      expect(message).toContain('fims-wallet-v3 sign-in\nhost: api.example.com\n')
     })
 
     it('should reuse a stored session without signing again', async () => {

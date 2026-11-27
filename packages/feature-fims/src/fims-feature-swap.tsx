@@ -26,6 +26,8 @@ import { FimsUiLimitOrders } from './fims-ui-limit-orders.tsx'
 import { type FimsTokenOption, FimsUiTokenAmountInput } from './fims-ui-token-amount-input.tsx'
 import { formatTokenUnits, parseTokenUnits } from './fims-units.ts'
 
+const FIMS_PROTOCOL_MINTS = new Set([FIMS_KNOWN_MINTS['FiMs'], FIMS_KNOWN_MINTS['FSOL'], FIMS_KNOWN_MINTS['FLiP']])
+
 export function FimsFeatureSwap({ account }: { account: Account }) {
   const { t } = useTranslation('fims')
   const network = useNetworkActive()
@@ -112,7 +114,11 @@ export function FimsFeatureSwap({ account }: { account: Account }) {
     [strategyState.data, outputMint],
   )
   const strategyRoute = strategyIndex >= 0 ? (strategyState.data?.strategies[strategyIndex] ?? null) : null
-  const quoteMint = strategyRoute ? strategyRoute.collateralMint : outputMint
+  // FiMs-family shares are not market-bought. Until the strategy program
+  // offers a route for them, there is nothing to quote: acquisition happens
+  // by bank transfer to FiMs followed by an admin ledger credit.
+  const bankTransferOnly = Boolean(outputMint && FIMS_PROTOCOL_MINTS.has(outputMint) && !strategyRoute)
+  const quoteMint = bankTransferOnly ? undefined : strategyRoute ? strategyRoute.collateralMint : outputMint
 
   const quote = useJupiterQuote({
     account,
@@ -263,7 +269,14 @@ export function FimsFeatureSwap({ account }: { account: Account }) {
             />
           </div>
 
-          {riskLevel !== 'none' ? (
+          {bankTransferOnly ? (
+            <div className="rounded-md border border-blue-500/50 bg-blue-500/5 p-3 text-sm">
+              <div className="mb-1 font-medium">{t(($) => $.swapBankTransferTitle)}</div>
+              <p className="text-muted-foreground">{t(($) => $.swapBankTransferBody)}</p>
+            </div>
+          ) : null}
+
+          {riskLevel !== 'none' && !bankTransferOnly ? (
             <div
               className={`rounded-md border p-3 text-sm ${
                 riskLevel === 'high' ? 'border-red-500 text-red-600 dark:text-red-400' : 'border-amber-500'
@@ -291,9 +304,11 @@ export function FimsFeatureSwap({ account }: { account: Account }) {
               })}
             </p>
           ) : null}
-          {quote.isFetching ? <UiLoader className="size-6" /> : null}
-          {quote.isError ? <p className="text-destructive text-sm">{t(($) => $.swapQuoteError)}</p> : null}
-          {quote.data ? (
+          {!bankTransferOnly && quote.isFetching ? <UiLoader className="size-6" /> : null}
+          {!bankTransferOnly && quote.isError ? (
+            <p className="text-destructive text-sm">{t(($) => $.swapQuoteError)}</p>
+          ) : null}
+          {!bankTransferOnly && quote.data ? (
             <div className="space-y-1 text-muted-foreground text-sm">
               <div>
                 {t(($) => $.swapReceive)} ≈ {outAmount} {outputSymbol}
@@ -342,22 +357,24 @@ export function FimsFeatureSwap({ account }: { account: Account }) {
             </p>
           ) : null}
 
-          <div className="flex justify-end">
-            <Button
-              disabled={
-                !canSign ||
-                !quote.data ||
-                swap.isPending ||
-                strategySwap.isPending ||
-                swapBlocked ||
-                (member != null && basisLoading)
-              }
-              onClick={handleSwap}
-            >
-              {swap.isPending || strategySwap.isPending ? <UiLoader className="size-4" /> : null}
-              {t(($) => $.swapAction)}
-            </Button>
-          </div>
+          {!bankTransferOnly ? (
+            <div className="flex justify-end">
+              <Button
+                disabled={
+                  !canSign ||
+                  !quote.data ||
+                  swap.isPending ||
+                  strategySwap.isPending ||
+                  swapBlocked ||
+                  (member != null && basisLoading)
+                }
+                onClick={handleSwap}
+              >
+                {swap.isPending || strategySwap.isPending ? <UiLoader className="size-4" /> : null}
+                {t(($) => $.swapAction)}
+              </Button>
+            </div>
+          ) : null}
           {!canSign ? <p className="text-muted-foreground text-xs">{t(($) => $.swapWatchOnly)}</p> : null}
           <p className="text-muted-foreground text-xs">
             {t(($) => $.swapDisclaimer, { fee: (getFimsPlatformFeeBps() / 100).toFixed(2) })}

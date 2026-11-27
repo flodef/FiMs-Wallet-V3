@@ -15,7 +15,7 @@ import { UiCard } from '@workspace/ui/components/ui-card'
 import { UiError } from '@workspace/ui/components/ui-error'
 import { UiLoader } from '@workspace/ui/components/ui-loader'
 import { ellipsify } from '@workspace/ui/lib/ellipsify'
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   useFimsAdminTransactionCreate,
   useFimsAdminTransactionDelete,
@@ -28,6 +28,7 @@ import {
   useFimsTransactions,
 } from './data-access/use-fims.tsx'
 import type { FimsTransaction, FimsTransactionType, FimsUser } from './fims-api.ts'
+import { getFimsTontineRate } from './fims-fee-config.ts'
 
 const TX_TYPES: FimsTransactionType[] = [
   'deposit',
@@ -229,6 +230,54 @@ interface TxDraft {
   userId: number
 }
 
+const PROTOCOL_LEDGER_TOKENS = new Set(['FiMs', 'FLiP', 'FSOL'])
+const LEDGER_GIFT_TYPES = new Set(['donation', 'payment', 'tontine'])
+
+// Ledger PRU for one token: exact EUR paid over priced inflow units. Outflows
+// do not reduce it — average cost is unchanged by selling part of a position.
+export function ledgerPruEur(rows: FimsTransaction[], token: string): null | number {
+  let units = 0
+  let eur = 0
+  for (const row of rows) {
+    if (row.token !== token || row.amount === null || LEDGER_GIFT_TYPES.has(row.type ?? '')) continue
+    const amount = Number(row.amount)
+    if (!Number.isFinite(amount) || amount <= 0) continue
+    units += amount
+    eur += Math.abs(row.movement)
+  }
+  return units > 0 ? eur / units : null
+}
+
+export interface WithdrawalDonationSuggestion {
+  donationUnits: number
+  gainEur: number
+  priceEur: number
+  pruEur: number
+}
+
+// Suggested embedded tontine share for a protocol-token withdrawal: the
+// standing rate × realized gain, converted back into units of the token at
+// the row's implied gross price |movement + cost| / |amount|.
+export function withdrawalDonationSuggestion(
+  rows: FimsTransaction[],
+  draft: Pick<TxDraft, 'amount' | 'cost' | 'movement' | 'token' | 'type'>,
+): null | WithdrawalDonationSuggestion {
+  if (draft.type !== 'withdrawal' || !PROTOCOL_LEDGER_TOKENS.has(draft.token)) return null
+  const amount = Number(draft.amount)
+  const movement = Number(draft.movement)
+  const cost = Number(draft.cost) || 0
+  if (!Number.isFinite(amount) || amount >= 0 || !Number.isFinite(movement)) return null
+  const units = Math.abs(amount)
+  const priceEur = Math.abs(movement + cost) / units
+  const pruEur = ledgerPruEur(rows, draft.token)
+  if (!(priceEur > 0) || pruEur === null) return null
+  const gainEur = units * Math.max(0, priceEur - pruEur)
+  if (gainEur <= 0) return null
+  return { donationUnits: (gainEur * getFimsTontineRate()) / priceEur, gainEur, priceEur, pruEur }
+}
+
+const formatSuggestedUnits = (units: number) => units.toFixed(8).replace(/0+$/, '').replace(/\.$/, '')
+
 function draftFromTx(tx: FimsTransaction): TxDraft {
   return {
     amount: tx.amount ?? '',
@@ -257,8 +306,27 @@ function AdminTransactionsCard({ account, users }: { account: Account; users: Fi
 
   const tokenOptions = useMemo(() => (tokens.data ?? []).map((token) => token.symbol), [tokens.data])
   const [draft, setDraft] = useState<TxDraft | null>(null)
+  const donationEditedRef = useRef(false)
+  const donationSuggestion = useMemo(
+    () => (draft ? withdrawalDonationSuggestion(txs.data ?? [], draft) : null),
+    [draft, txs.data],
+  )
 
-  const startCreate = (target: number) =>
+  // Prefill the embedded tontine share on withdrawal drafts. The field stays
+  // editable: once the admin changes it manually, changing other inputs never
+  // stomps that override; automatic values keep following the inputs.
+  useEffect(() => {
+    if (!draft) return
+    const next = donationSuggestion ? formatSuggestedUnits(donationSuggestion.donationUnits) : ''
+    if (donationEditedRef.current) return
+    const target = next ? 'tontine' : ''
+    if (draft.donationAmount !== next || draft.donationTarget !== target) {
+      setDraft((current) => (current ? { ...current, donationAmount: next, donationTarget: target } : current))
+    }
+  }, [donationSuggestion, draft])
+
+  const startCreate = (target: number) => {
+    donationEditedRef.current = false
     setDraft({
       amount: '',
       cost: '0',
@@ -271,6 +339,7 @@ function AdminTransactionsCard({ account, users }: { account: Account; users: Fi
       type: 'deposit',
       userId: target,
     })
+  }
 
   const submit = () => {
     if (!draft) return
@@ -384,7 +453,10 @@ function AdminTransactionsCard({ account, users }: { account: Account; users: Fi
             <Input
               className="w-24"
               inputMode="decimal"
-              onChange={(e) => setDraft({ ...draft, donationAmount: e.target.value })}
+              onChange={(e) => {
+                donationEditedRef.current = true
+                setDraft({ ...draft, donationAmount: e.target.value })
+              }}
               value={draft.donationAmount}
             />
           </div>
@@ -392,10 +464,25 @@ function AdminTransactionsCard({ account, users }: { account: Account; users: Fi
             <span>{t(($) => $.adminFieldDonationTarget)}</span>
             <Input
               className="w-28"
-              onChange={(e) => setDraft({ ...draft, donationTarget: e.target.value })}
+              onChange={(e) => {
+                donationEditedRef.current = true
+                setDraft({ ...draft, donationTarget: e.target.value })
+              }}
               value={draft.donationTarget}
             />
           </div>
+          {donationSuggestion ? (
+            <div className="w-full rounded-md border border-blue-500/40 p-2 text-muted-foreground text-xs">
+              {t(($) => $.adminDonationSuggestion, {
+                amount: formatSuggestedUnits(donationSuggestion.donationUnits),
+                gain: donationSuggestion.gainEur.toFixed(2),
+                price: donationSuggestion.priceEur.toFixed(4),
+                pru: donationSuggestion.pruEur.toFixed(4),
+                rate: (getFimsTontineRate() * 100).toFixed(0),
+                token: draft.token,
+              })}
+            </div>
+          ) : null}
           <div className="flex gap-1">
             <Button disabled={busy || !draft.movement} onClick={submit} size="sm">
               {draft.id === null ? t(($) => $.adminCreate) : t(($) => $.adminUpdate)}
@@ -438,7 +525,14 @@ function AdminTransactionsCard({ account, users }: { account: Account; users: Fi
                     <TableCell className="text-right font-mono text-xs">{tx.cost}</TableCell>
                     <TableCell className="text-right">
                       <div className="inline-flex gap-1">
-                        <Button onClick={() => setDraft(draftFromTx(tx))} size="sm" variant="outline">
+                        <Button
+                          onClick={() => {
+                            donationEditedRef.current = Boolean(tx.donationAmount)
+                            setDraft(draftFromTx(tx))
+                          }}
+                          size="sm"
+                          variant="outline"
+                        >
                           {t(($) => $.adminEdit)}
                         </Button>
                         <Button

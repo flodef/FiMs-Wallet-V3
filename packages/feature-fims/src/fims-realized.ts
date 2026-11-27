@@ -5,7 +5,7 @@ import {
   type FimsLedgerRow,
   type TokenFlow,
 } from '@workspace/feature-portfolio/data-access/chain-pnl'
-import { NATIVE_MINT } from '@workspace/solana-client/constants'
+import { MINT_EURC, MINT_PYUSD, MINT_USDC, MINT_USDS, MINT_USDT, NATIVE_MINT } from '@workspace/solana-client/constants'
 
 // ─── Realized-gain tontine ─────────────────────────────────────────────────
 // A member owes `tontineRate` of the gain REALIZED by each outgoing operation
@@ -23,7 +23,11 @@ import { NATIVE_MINT } from '@workspace/solana-client/constants'
 // - a mint whose buys were never priced (received by transfer, or history
 //   still backfilling) reports `null` and the carve treats its basis as 0:
 //   the whole outgoing value counts as gain, so the rule cannot be dodged
-//   by hiding cost.
+//   by hiding cost;
+// - fiat stablecoins are the exception: their basis is ALWAYS par (1 EUR for
+//   EURC, 1 / usdPerEur for USD stables), regardless of ledger or chain rows.
+//   A fresh stable received from an exchange is not a 100% gain, and the gain
+//   that produced it was already carved on the asset that was sold.
 
 // 'SOL' is the chain-flow key for native SOL — ledger rows may join by the
 // wrapped mint (So111…), so both fold under one lookup key.
@@ -58,6 +62,15 @@ export function computeFimsCostBasisEur({
   for (const flow of aggregateTokenFlows(chainTxs)) {
     if (!covered.has(fimsBasisKey(flow.mint))) put(flow)
   }
+  // Fiat stables always carry a par basis — see the header. This deliberately
+  // overrides exact ledger rows too: a member depositing EURC into FiMs has
+  // NOT realized a gain, and the exit-side gain belongs to the asset sold.
+  if (usdPerEur > 0) {
+    for (const mint of [MINT_USDC, MINT_USDT, MINT_PYUSD, MINT_USDS]) {
+      basis.set(fimsBasisKey(mint), 1 / usdPerEur)
+    }
+  }
+  basis.set(fimsBasisKey(MINT_EURC), 1)
   return basis
 }
 

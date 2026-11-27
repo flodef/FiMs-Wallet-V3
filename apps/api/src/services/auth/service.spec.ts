@@ -438,7 +438,7 @@ describe('verify-address-signature', () => {
   })
 })
 
-// Bearer sessions: POST /fims/session mints a token from ONE SIWS signature;
+// Bearer sessions: POST /fims/session mints a token from ONE sign-in signature;
 // subsequent requests authenticate with `Authorization: Bearer` instead of a
 // per-request signature. Sensitive actions still demand verifyFreshConfirmation.
 describe('fims-sessions', () => {
@@ -469,7 +469,7 @@ describe('fims-sessions', () => {
     }) as unknown as HttpServerRequest.HttpServerRequest
 
   describe('expected behavior', () => {
-    it('should mint a session from a valid SIWS signature and resolve the bearer token', async () => {
+    it('should mint a session from a valid v2 signature and resolve the bearer token', async () => {
       // ARRANGE
       expect.assertions(2)
       const db = makeReplayAwareDb()
@@ -483,15 +483,70 @@ describe('fims-sessions', () => {
       expect(signer).toBe(address)
     })
 
+    it('should accept a v2 signature over wallet-prefixed signed bytes', async () => {
+      // ARRANGE
+      expect.assertions(1)
+      const db = makeReplayAwareDb()
+      const body = await sessionBody()
+      const canonical = new TextEncoder().encode(fimsSessionMessage(HOST, address, body.nonce, body.issuedAt))
+      const prefix = new TextEncoder().encode('solana:signMessage:example.com:')
+      const signed = new Uint8Array([...prefix, ...canonical])
+      body.signature = b64(ed25519.sign(signed, privateKey))
+      ;(body as { signedMessage?: string }).signedMessage = b64(signed)
+
+      // ACT
+      const result = await run(createSession(createRequest(), body), db)
+
+      // ASSERT
+      expect(result.token).toHaveLength(64)
+    })
+
+    it('should accept the previous SIWS-shaped v1 challenge', async () => {
+      // ARRANGE
+      expect.assertions(1)
+      const db = makeReplayAwareDb()
+      const nonce = 'a1b2c3d4e5f6a7b8'
+      const issuedAt = new Date().toISOString()
+      const v1Message =
+        `${HOST} wants you to sign in with your Solana account:\n` +
+        `${address}\n\n` +
+        'Signs you in to the FiMs API for 24 hours. This does not authorize transactions.\n\n' +
+        `URI: ${HOST}\n` +
+        'Version: 1\n' +
+        'Chain ID: solana\n' +
+        `Nonce: ${nonce}\n` +
+        `Issued At: ${issuedAt}`
+      const body = {
+        address,
+        issuedAt,
+        nonce,
+        signature: b64(ed25519.sign(new TextEncoder().encode(v1Message), privateKey)),
+      }
+
+      // ACT
+      const result = await run(createSession(createRequest(), body), db)
+
+      // ASSERT
+      expect(result.token).toHaveLength(64)
+    })
+
     it('should accept a session minted by a pre-24h bundle (legacy statement)', async () => {
       // ARRANGE
       expect.assertions(1)
       const db = makeReplayAwareDb()
       const nonce = 'a1b2c3d4e5f6a7b8'
       const issuedAt = new Date().toISOString()
-      // The signed bytes carry the old "7 days" statement; the canonical
-      // rebuilt text now says "24 hours" — the stale bundle must still pass.
-      const legacyMessage = fimsSessionMessage(HOST, address, nonce, issuedAt).replace('for 24 hours', 'for 7 days')
+      // The signed bytes carry the old SIWS shape and its "7 days" statement;
+      // stale pre-v2 bundles must still pass while clients roll forward.
+      const legacyMessage =
+        `${HOST} wants you to sign in with your Solana account:\n` +
+        `${address}\n\n` +
+        'Signs you in to the FiMs API for 7 days. This does not authorize transactions.\n\n' +
+        `URI: ${HOST}\n` +
+        'Version: 1\n' +
+        'Chain ID: solana\n' +
+        `Nonce: ${nonce}\n` +
+        `Issued At: ${issuedAt}`
       const body = {
         address,
         issuedAt,
@@ -561,7 +616,19 @@ describe('fims-sessions', () => {
       await expect(run(verifyWalletRequest(sessionRequest('deadbeef'.repeat(8))))).rejects.toThrow()
     })
 
-    it('should reject a session mint replay (same SIWS signature twice)', async () => {
+    it('should reject a tampered v2 signed message', async () => {
+      // ARRANGE
+      expect.assertions(1)
+      const body = await sessionBody()
+      const tampered = new TextEncoder().encode('fims-wallet-v3 sign-in\nhost: evil.example\n')
+      ;(body as { signedMessage?: string }).signedMessage = btoa(String.fromCharCode(...tampered))
+      body.signature = b64(ed25519.sign(tampered, privateKey))
+
+      // ACT & ASSERT
+      await expect(run(createSession(createRequest(), body))).rejects.toThrow()
+    })
+
+    it('should reject a session mint replay (same sign-in signature twice)', async () => {
       // ARRANGE
       expect.assertions(1)
       const db = makeReplayAwareDb()

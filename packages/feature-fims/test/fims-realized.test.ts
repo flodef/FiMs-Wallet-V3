@@ -1,6 +1,6 @@
 import type { ChainTransaction } from '@workspace/feature-portfolio/data-access/chain-api'
 import type { FimsLedgerRow } from '@workspace/feature-portfolio/data-access/chain-pnl'
-import { NATIVE_MINT } from '@workspace/solana-client/constants'
+import { MINT_EURC, MINT_USDC, NATIVE_MINT } from '@workspace/solana-client/constants'
 import { describe, expect, it } from 'vitest'
 import { computeFimsCostBasisEur, computeFimsRealizedCarve, computeFimsSendSplit } from '../src/fims-realized.ts'
 
@@ -240,6 +240,71 @@ describe('compute-fims-cost-basis-eur', () => {
       expect(result.get(FIMS_MINT)).toBeCloseTo(1.2)
     })
 
+    it('should price EURC at par even when it arrived by plain transfer', () => {
+      // ARRANGE — 100 EURC received from Coinbase: no priced buy exists, but
+      // fiat stables always carry a par basis instead of falling to zero.
+      expect.assertions(2)
+      const tx: ChainTransaction = {
+        description: '',
+        feeSol: 0,
+        signature: 's',
+        source: null,
+        timestamp: 0,
+        transfers: [
+          { amount: 100, counterparty: 'x', counterpartyLabel: null, direction: 'in', mint: MINT_EURC, symbol: 'EURC' },
+        ],
+        type: 'TRANSFER',
+      }
+      const result = computeFimsCostBasisEur({ chainTxs: [tx], ledgerRows: [], mintBySymbol, usdPerEur: 1.125 })
+
+      // ACT
+      const carve = computeFimsRealizedCarve({
+        amount: 100_000_000n,
+        avgBuyEur: result.get(MINT_EURC),
+        priceEur: 1,
+        tontineRate: RATE,
+      })
+
+      // ASSERT
+      expect(result.get(MINT_EURC)).toBe(1)
+      expect(carve).toBe(0n)
+    })
+
+    it('should price USD stables at par converted into EUR', () => {
+      // ARRANGE
+      expect.assertions(1)
+
+      // ACT
+      const result = computeFimsCostBasisEur({ chainTxs: [], ledgerRows: [], mintBySymbol, usdPerEur: 1.25 })
+
+      // ASSERT
+      expect(result.get(MINT_USDC)).toBeCloseTo(0.8)
+    })
+
+    it('should carve 100 EUR on the 8000-to-9000 protocol-token exit scenario', () => {
+      // ARRANGE — 1000 units were credited for 8000 EUR (PRU 8) and all leave
+      // at 9 EUR/unit: realized gain 1000 EUR, tontine share 100 EUR.
+      expect.assertions(2)
+      const result = computeFimsCostBasisEur({
+        chainTxs: [],
+        ledgerRows: [ledgerRow('FiMs', 1000, 8000, 'deposit'), ledgerRow('FiMs', -1000, -9000, 'withdrawal')],
+        mintBySymbol,
+        usdPerEur: 1.125,
+      })
+
+      // ACT
+      const carve = computeFimsRealizedCarve({
+        amount: 1_000_000_000n,
+        avgBuyEur: result.get(FIMS_MINT),
+        priceEur: 9,
+        tontineRate: RATE,
+      })
+
+      // ASSERT — 111.111 carved units × 9 EUR/unit ≈ 100 EUR.
+      expect(result.get(FIMS_MINT)).toBeCloseTo(8)
+      expect((Number(carve) / 1_000_000) * 9).toBeCloseTo(100, 0)
+    })
+
     it('should fold a ledger SOL row and chain SOL under one key', () => {
       // ARRANGE — the tokens table keys SOL by its wrapped mint while the
       // chain keys native SOL by 'SOL' — both mean the same asset.
@@ -255,6 +320,23 @@ describe('compute-fims-cost-basis-eur', () => {
       // ASSERT — PRU 150, found under the shared 'SOL' key.
       expect(result.get('SOL')).toBeCloseTo(150)
       expect(result.get(NATIVE_MINT)).toBeUndefined()
+    })
+  })
+})
+
+describe('fims-known-mints', () => {
+  describe('expected behavior', () => {
+    it('should pin EURC to the shared canonical mint', async () => {
+      // ARRANGE
+      expect.assertions(1)
+      const { MINT_EURC } = await import('@workspace/solana-client/constants')
+      const { FIMS_KNOWN_MINTS } = await import('../src/fims-constants.ts')
+
+      // ACT
+      const result = FIMS_KNOWN_MINTS['EURC']
+
+      // ASSERT
+      expect(result).toBe(MINT_EURC)
     })
   })
 })
