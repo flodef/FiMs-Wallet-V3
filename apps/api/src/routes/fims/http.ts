@@ -39,6 +39,13 @@ import {
   handleUpdateTransaction,
   handleUserHistoric,
 } from './handlers/ledger.js'
+import {
+  handleCreateMeeting,
+  handleDeleteMeeting,
+  handleMeetings,
+  handleMeetingUploadUrl,
+  handleUpdateMeeting,
+} from './handlers/meetings.js'
 import { handleCreateSession, handleDeleteSession } from './handlers/session.js'
 import {
   handleAddUserAddress,
@@ -65,6 +72,11 @@ export const HttpFimsLive = HttpApiBuilder.group(Api, 'Fims', (handlers) =>
       // stays for compatibility, but clients should only need it once.
       .handle('createSession', handleCreateSession)
       .handle('deleteSession', handleDeleteSession)
+      .handle('meetings', handleMeetings)
+      .handle('createMeeting', handleCreateMeeting)
+      .handle('updateMeeting', handleUpdateMeeting)
+      .handle('deleteMeeting', handleDeleteMeeting)
+      .handle('meetingUploadUrl', handleMeetingUploadUrl)
       .handle('users', handleUsers)
       .handle('createUser', handleCreateUser)
       .handle('updateUser', handleUpdateUser)

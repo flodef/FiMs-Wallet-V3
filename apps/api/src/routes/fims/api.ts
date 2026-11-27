@@ -12,6 +12,7 @@ import {
   ChainUnavailable,
   ConvertPositionBody,
   CreateAddressBookEntryBody,
+  CreateMeetingBody,
   CreateSessionBody,
   CreateTransactionBody,
   CreateUserBody,
@@ -24,6 +25,10 @@ import {
   FimsConfig,
   HistoricPoint,
   LinkUserAddressBody,
+  MediaUnavailable,
+  Meeting,
+  MeetingUploadUrl,
+  MeetingUploadUrlBody,
   MemberCirculation,
   MemberSummary,
   NotFound,
@@ -38,6 +43,7 @@ import {
   Transaction,
   UpdateAddressBookEntryBody,
   UpdateConfigBody,
+  UpdateMeetingBody,
   UpdateTransactionBody,
   UpdateUserBody,
   UpdateVoteBody,
@@ -173,6 +179,63 @@ export class FimsApi extends HttpApiGroup.make('Fims')
       .addError(AuthForbidden, { status: 403 })
       .addError(BadRequest, { status: 400 })
       .addError(NotFound, { status: 404 })
+      .addError(DatabaseError, { status: 500 })
+      .addError(DatabaseNotConfigured, { status: 503 }),
+  )
+  .add(
+    HttpApiEndpoint.get('meetings', '/fims/meetings')
+      .annotate(OpenApi.Summary, 'List member meetings with signed audio URLs')
+      .addSuccess(Schema.Array(Meeting))
+      .addError(AuthForbidden, { status: 403 })
+      .addError(AuthUnauthorized, { status: 401 })
+      .addError(DatabaseError, { status: 500 })
+      .addError(DatabaseNotConfigured, { status: 503 }),
+  )
+  .add(
+    HttpApiEndpoint.post('createMeeting', '/fims/meetings')
+      .annotate(OpenApi.Summary, 'Create a meeting (admin)')
+      .setPayload(CreateMeetingBody)
+      .addSuccess(Meeting)
+      .addError(AuthForbidden, { status: 403 })
+      .addError(AuthUnauthorized, { status: 401 })
+      .addError(BadRequest, { status: 400 })
+      .addError(DatabaseError, { status: 500 })
+      .addError(DatabaseNotConfigured, { status: 503 }),
+  )
+  .add(
+    HttpApiEndpoint.patch('updateMeeting', '/fims/meetings/:id')
+      .annotate(OpenApi.Summary, 'Update a meeting (admin)')
+      .setPath(Schema.Struct({ id: Schema.NumberFromString }))
+      .setPayload(UpdateMeetingBody)
+      .addSuccess(Meeting)
+      .addError(AuthForbidden, { status: 403 })
+      .addError(AuthUnauthorized, { status: 401 })
+      .addError(NotFound, { status: 404 })
+      .addError(DatabaseError, { status: 500 })
+      .addError(DatabaseNotConfigured, { status: 503 }),
+  )
+  .add(
+    HttpApiEndpoint.del('deleteMeeting', '/fims/meetings/:id')
+      .annotate(OpenApi.Summary, 'Delete a meeting and its audio (admin)')
+      .setPath(Schema.Struct({ id: Schema.NumberFromString }))
+      .addSuccess(Schema.String)
+      .addError(AuthForbidden, { status: 403 })
+      .addError(AuthUnauthorized, { status: 401 })
+      .addError(NotFound, { status: 404 })
+      .addError(DatabaseError, { status: 500 })
+      .addError(DatabaseNotConfigured, { status: 503 }),
+  )
+  .add(
+    HttpApiEndpoint.post('meetingUploadUrl', '/fims/meetings/:id/upload-url')
+      .annotate(OpenApi.Summary, 'Create a signed direct-upload URL for meeting audio (admin)')
+      .setPath(Schema.Struct({ id: Schema.NumberFromString }))
+      .setPayload(MeetingUploadUrlBody)
+      .addSuccess(MeetingUploadUrl)
+      .addError(AuthForbidden, { status: 403 })
+      .addError(AuthUnauthorized, { status: 401 })
+      .addError(BadRequest, { status: 400 })
+      .addError(NotFound, { status: 404 })
+      .addError(MediaUnavailable, { status: 503 })
       .addError(DatabaseError, { status: 500 })
       .addError(DatabaseNotConfigured, { status: 503 }),
   )

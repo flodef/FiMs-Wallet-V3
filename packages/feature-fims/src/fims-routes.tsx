@@ -4,11 +4,13 @@ import { useNetworkActive } from '@workspace/db-react/use-network-active'
 import { useTranslation } from '@workspace/i18n'
 import { UiPage } from '@workspace/ui/components/ui-page'
 import { UiTabRoutes } from '@workspace/ui/components/ui-tab-routes'
+import { useFimsMember } from './data-access/use-fims.tsx'
 import { useSnsResolveDomain } from './data-access/use-sns-domain.tsx'
 import { FIMS_AUDIT_URL, FIMS_TREASURY_ADDRESS, FIMS_TREASURY_DOMAIN } from './fims-constants.ts'
 import { FimsFeatureAdmin } from './fims-feature-admin.tsx'
 import { FimsFeatureCommunity } from './fims-feature-community.tsx'
 import { FimsFeatureLearn } from './fims-feature-learn.tsx'
+import { FimsFeatureMeetings } from './fims-feature-meetings.tsx'
 import { FimsFeatureMember } from './fims-feature-member.tsx'
 import { FimsFeatureMultisig } from './fims-feature-multisig.tsx'
 import { FimsFeatureSwap } from './fims-feature-swap.tsx'
@@ -20,6 +22,7 @@ export default function FimsRoutes() {
   const account = useAccountActive()
   const network = useNetworkActive()
   const isAdmin = useIsAdmin()
+  const { member } = useFimsMember(account.publicKey, account, !isAdmin)
   return (
     <UiPage>
       <UiTabRoutes
@@ -43,6 +46,15 @@ export default function FimsRoutes() {
             element: <FimsFeatureCommunity />,
             label: t(($) => $.tabCommunity),
             path: 'community',
+          },
+          // The route stays mounted even while member resolution is loading so
+          // a reload on /fims/meetings does not bounce away; only members and
+          // admins see the tab or any content.
+          {
+            element: isAdmin || member ? <FimsFeatureMeetings account={account} /> : null,
+            hidden: !(isAdmin || member),
+            label: t(($) => $.tabMeetings),
+            path: 'meetings',
           },
           {
             element: <FimsFeatureTontine account={account} />,

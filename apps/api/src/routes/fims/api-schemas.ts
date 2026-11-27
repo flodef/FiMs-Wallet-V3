@@ -166,8 +166,48 @@ export class RateLimited extends Schema.TaggedError<RateLimited>()('RateLimited'
 export class CustodialUnavailable extends Schema.TaggedError<CustodialUnavailable>()('CustodialUnavailable', {
   reason: Schema.String,
 }) {}
+export class MediaUnavailable extends Schema.TaggedError<MediaUnavailable>()('MediaUnavailable', {
+  reason: Schema.String,
+}) {}
 export class ChainUnavailable extends Schema.TaggedError<ChainUnavailable>()('ChainUnavailable', {
   reason: Schema.String,
+}) {}
+
+// Member-only quarterly meetings. The audio binary itself is served by the
+// raw Node media endpoint; the API only exposes metadata plus short-lived
+// signed URLs.
+export class Meeting extends Schema.Class<Meeting>('Meeting')({
+  audioBytes: Schema.NullOr(Schema.Number),
+  audioMime: Schema.NullOr(Schema.String),
+  audioUrl: Schema.NullOr(Schema.String),
+  date: Schema.String,
+  durationSec: Schema.NullOr(Schema.Number),
+  id: Schema.Number,
+  notes: Schema.String,
+  title: Schema.String,
+}) {}
+
+export const CreateMeetingBody = Schema.Struct({
+  date: Schema.String.pipe(Schema.pattern(/^\d{4}-\d{2}-\d{2}$/)),
+  notes: Schema.optional(Schema.String),
+  title: Schema.String.pipe(Schema.minLength(1), Schema.maxLength(200)),
+})
+
+export const UpdateMeetingBody = Schema.Struct({
+  date: Schema.optional(Schema.String.pipe(Schema.pattern(/^\d{4}-\d{2}-\d{2}$/))),
+  durationSec: Schema.optional(Schema.NullOr(Schema.Number)),
+  notes: Schema.optional(Schema.String),
+  title: Schema.optional(Schema.String.pipe(Schema.minLength(1), Schema.maxLength(200))),
+})
+
+export const MeetingUploadUrlBody = Schema.Struct({
+  bytes: Schema.Number.pipe(Schema.positive()),
+  mime: Schema.String,
+})
+
+export class MeetingUploadUrl extends Schema.Class<MeetingUploadUrl>('MeetingUploadUrl')({
+  expiresAt: Schema.Number,
+  uploadUrl: Schema.String,
 }) {}
 
 // Strategy delegate (keeper) payloads — the cron-driven automation that turns

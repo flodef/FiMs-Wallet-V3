@@ -3,15 +3,26 @@
 // catch-all in api/[...path].ts, minus the `...path` rewrite: the real path
 // is already in req.url. Host header and raw body are forwarded untouched:
 // the wallet signature covers both (see verifyWalletRequest).
-import { existsSync } from 'node:fs'
-import { readFile } from 'node:fs/promises'
+import { createHash, randomBytes } from 'node:crypto'
+import { createReadStream, createWriteStream, existsSync } from 'node:fs'
+import { mkdir, readFile, rename, stat, unlink } from 'node:fs/promises'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { extname, join, normalize } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { neonConfig } from '@neondatabase/serverless'
-
 import { handleRequest } from './apps/api/src/index.ts'
+import {
+  isValidMeetingFile,
+  MEDIA_MAX_BYTES,
+  mediaConfig,
+  meetingAudioExtension,
+  meetingExistsInEnv,
+  parseByteRange,
+  recordMeetingAudioInEnv,
+  verifyMediaGet,
+  verifyMediaPut,
+} from './apps/api/src/media.ts'
 
 // Long-running process: bound every neon() HTTP query so a silently-dead
 // socket degrades to the rate-limiter's memory fallback instead of hanging
@@ -25,7 +36,7 @@ const DIST = fileURLToPath(new URL('./apps/web/dist/', import.meta.url))
 // responses keep their own (set afterwards, they win on conflict).
 const SECURITY_HEADERS: Record<string, string> = {
   'Content-Security-Policy':
-    "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; connect-src 'self' https: wss:; font-src 'self' data:; manifest-src 'self'; worker-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests",
+    "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; connect-src 'self' https: wss:; media-src 'self'; font-src 'self' data:; manifest-src 'self'; worker-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests",
   'Cross-Origin-Opener-Policy': 'same-origin',
   'Permissions-Policy':
     'accelerometer=(), camera=(self), geolocation=(), gyroscope=(), microphone=(), payment=(), usb=()',
@@ -122,9 +133,170 @@ async function serveStatic(pathname: string, method: string, res: ServerResponse
   }
 }
 
+const AUDIO_MIME_BY_EXT: Record<string, string> = {
+  '.m4a': 'audio/mp4',
+  '.mp3': 'audio/mpeg',
+  '.ogg': 'audio/ogg',
+  '.wav': 'audio/wav',
+  '.webm': 'audio/webm',
+}
+
+function jsonResponse(res: ServerResponse, status: number, body: unknown) {
+  for (const [name, value] of Object.entries(SECURITY_HEADERS)) res.setHeader(name, value)
+  res.statusCode = status
+  res.setHeader('content-type', 'application/json; charset=utf-8')
+  res.end(JSON.stringify(body))
+}
+
+function mediaUnavailable(res: ServerResponse): boolean {
+  if (mediaConfig()) return false
+  jsonResponse(res, 503, { error: 'media storage not configured' })
+  return true
+}
+
+function meetingMediaPath(file: string): string | null {
+  const config = mediaConfig()
+  if (!config || !isValidMeetingFile(file)) return null
+  return join(config.dir, file)
+}
+
+async function serveMeetingMedia(req: IncomingMessage, res: ServerResponse, pathname: string) {
+  if (mediaUnavailable(res)) return
+  const config = mediaConfig()
+  if (!config) return
+  const file = decodeURIComponent(pathname.slice('/media/meetings/'.length))
+  if (!isValidMeetingFile(file)) return jsonResponse(res, 404, { error: 'not found' })
+  const url = new URL(req.url ?? '/', 'http://localhost')
+  const exp = Number(url.searchParams.get('exp'))
+  const sig = url.searchParams.get('sig') ?? ''
+  if (!verifyMediaGet(config.secret, file, exp, sig))
+    return jsonResponse(res, 403, { error: 'invalid media signature' })
+  const path = meetingMediaPath(file)
+  if (!path) return jsonResponse(res, 404, { error: 'not found' })
+  try {
+    const info = await stat(path)
+    if (!info.isFile()) return jsonResponse(res, 404, { error: 'not found' })
+    const size = info.size
+    const range = req.method === 'HEAD' ? undefined : parseByteRange(headerValue(req.headers.range), size)
+    const partial = range !== undefined && range !== null
+    const start = partial ? range.start : 0
+    const end = partial ? range.end : size - 1
+
+    for (const [name, value] of Object.entries(SECURITY_HEADERS)) res.setHeader(name, value)
+    res.setHeader('accept-ranges', 'bytes')
+    res.setHeader('cache-control', 'private, max-age=3600')
+    res.setHeader('content-type', AUDIO_MIME_BY_EXT[extname(file)] ?? 'application/octet-stream')
+    if (range === null) {
+      res.statusCode = 416
+      res.setHeader('content-range', `bytes */${size}`)
+      res.end()
+      return
+    }
+    res.statusCode = partial ? 206 : 200
+    if (partial) res.setHeader('content-range', `bytes ${start}-${end}/${size}`)
+    res.setHeader('content-length', end - start + 1)
+    if (req.method === 'HEAD') {
+      res.end()
+      return
+    }
+    createReadStream(path, { end, start })
+      .on('error', () => {
+        if (!res.headersSent) res.statusCode = 500
+        res.end()
+      })
+      .pipe(res)
+  } catch {
+    jsonResponse(res, 404, { error: 'not found' })
+  }
+}
+
+async function waitForClose(stream: NodeJS.WritableStream) {
+  await new Promise<void>((resolve, reject) => {
+    stream.once('close', resolve)
+    stream.once('error', reject)
+  })
+}
+
+async function receiveMeetingUpload(req: IncomingMessage, res: ServerResponse, meetingId: number) {
+  if (mediaUnavailable(res)) return
+  const config = mediaConfig()
+  if (!config) return
+  if (!Number.isSafeInteger(meetingId) || meetingId < 1) return jsonResponse(res, 404, { error: 'not found' })
+  const url = new URL(req.url ?? '/', 'http://localhost')
+  const mime = url.searchParams.get('mime') ?? ''
+  const ext = meetingAudioExtension(mime)
+  const exp = Number(url.searchParams.get('exp'))
+  const sig = url.searchParams.get('sig') ?? ''
+  if (!ext) return jsonResponse(res, 400, { error: 'unsupported audio mime type' })
+  if (!verifyMediaPut(config.secret, meetingId, mime, exp, sig)) {
+    return jsonResponse(res, 403, { error: 'invalid upload signature' })
+  }
+  const exists = await meetingExistsInEnv(meetingId).catch(() => null)
+  if (exists === null) return jsonResponse(res, 503, { error: 'database not configured' })
+  if (!exists) return jsonResponse(res, 404, { error: 'meeting not found' })
+
+  await mkdir(config.dir, { recursive: true })
+  const temporary = join(config.dir, `.upload-${randomBytes(8).toString('hex')}.tmp`)
+  const output = createWriteStream(temporary, { flags: 'wx' })
+  const hash = createHash('sha256')
+  let bytes = 0
+  let tooLarge = false
+  try {
+    for await (const chunk of req) {
+      const buffer = chunk as Buffer
+      bytes += buffer.length
+      if (bytes > MEDIA_MAX_BYTES) {
+        tooLarge = true
+        break
+      }
+      hash.update(buffer)
+      if (!output.write(buffer)) {
+        await new Promise<void>((resolve, reject) => {
+          output.once('drain', resolve)
+          output.once('error', reject)
+        })
+      }
+    }
+    output.end()
+    await waitForClose(output)
+    if (tooLarge) {
+      await unlink(temporary).catch(() => {})
+      return jsonResponse(res, 413, { error: 'audio file exceeds 300 MB' })
+    }
+    const finalFile = `meeting-${meetingId}-${randomBytes(8).toString('hex')}${ext}`
+    await rename(temporary, join(config.dir, finalFile))
+    const sha256 = hash.digest('hex')
+    const recorded = await recordMeetingAudioInEnv(meetingId, { bytes, file: finalFile, mime, sha256 })
+    if (!recorded) {
+      await unlink(join(config.dir, finalFile)).catch(() => {})
+      return jsonResponse(res, 404, { error: 'meeting not found' })
+    }
+    jsonResponse(res, 200, { bytes, sha256 })
+  } catch (error) {
+    output.destroy()
+    await unlink(temporary).catch(() => {})
+    console.error('[media upload] failed:', error)
+    if (!res.headersSent) jsonResponse(res, 500, { error: 'upload failed' })
+    else res.end()
+  }
+}
+
 const port = Number(process.env['PORT']) || 3000
 createServer((req, res) => {
   const url = new URL(req.url ?? '/', 'http://localhost')
+  if (url.pathname.startsWith('/media/meetings/') && (req.method === 'GET' || req.method === 'HEAD'))
+    return void serveMeetingMedia(req, res, url.pathname).catch((e) => {
+      console.error('[media] failed:', e)
+      if (!res.headersSent) jsonResponse(res, 500, { error: 'internal error' })
+      else res.end()
+    })
+  const uploadMatch = /^\/media\/upload\/(\d+)$/.exec(url.pathname)
+  if (uploadMatch && req.method === 'PUT')
+    return void receiveMeetingUpload(req, res, Number(uploadMatch[1])).catch((e) => {
+      console.error('[media upload] failed:', e)
+      if (!res.headersSent) jsonResponse(res, 500, { error: 'internal error' })
+      else res.end()
+    })
   if (url.pathname.startsWith('/api/'))
     return void serveApi(req, res, url.pathname).catch((e) => {
       console.error('[api] failed:', e)

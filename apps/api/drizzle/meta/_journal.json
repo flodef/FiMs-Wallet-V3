@@ -140,6 +140,13 @@
       "tag": "0019_chain_events",
       "version": "7",
       "when": 1793037156727
+    },
+    {
+      "breakpoints": true,
+      "idx": 20,
+      "tag": "0020_meetings",
+      "version": "7",
+      "when": 1795815450415
     }
   ],
   "version": "7"

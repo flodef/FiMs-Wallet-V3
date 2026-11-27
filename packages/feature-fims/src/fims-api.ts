@@ -53,6 +53,22 @@ export interface FimsTransaction {
   userId: null | number
 }
 
+export interface FimsMeeting {
+  audioBytes: null | number
+  audioMime: null | string
+  audioUrl: null | string
+  date: string
+  durationSec: null | number
+  id: number
+  notes: string
+  title: string
+}
+
+export interface FimsMeetingUploadUrl {
+  expiresAt: number
+  uploadUrl: string
+}
+
 export interface FimsToken {
   address: null | string
   description: null | string

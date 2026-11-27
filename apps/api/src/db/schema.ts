@@ -1,8 +1,10 @@
 import {
+  bigint,
   boolean,
   index,
   integer,
   numeric,
+  date as pgDate,
   pgEnum,
   pgTable,
   // biome-ignore lint/suspicious/noDeprecatedImports: only the variadic signature is deprecated, primaryKey({ columns }) is the current API
@@ -185,6 +187,23 @@ export const adminAuditLog = pgTable('admin_audit_log', {
   detail: text('detail'),
   id: serial('id').primaryKey(),
   resourceId: text('resource_id'),
+})
+
+// Quarterly member meetings: metadata lives in Postgres, the audio binary on
+// the Railway volume. `audio_file` is a server-generated basename only —
+// never a client path — and is validated again before every fs access.
+export const meetings = pgTable('meetings', {
+  audioBytes: bigint('audio_bytes', { mode: 'number' }),
+  audioFile: text('audio_file'),
+  audioMime: text('audio_mime'),
+  audioSha256: text('audio_sha256'),
+  createdAt: timestamp('created_at', { mode: 'date' }).notNull().defaultNow(),
+  date: pgDate('date', { mode: 'string' }).notNull(),
+  durationSec: integer('duration_sec'),
+  id: serial('id').primaryKey(),
+  notes: text('notes').notNull().default(''),
+  title: text('title').notNull(),
+  updatedAt: timestamp('updated_at', { mode: 'date' }).notNull().defaultNow(),
 })
 
 export const dashboardMetrics = pgTable('dashboard_metrics', {

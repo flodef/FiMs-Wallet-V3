@@ -11,6 +11,8 @@ import type {
   FimsConfig,
   FimsDashboardMetric,
   FimsHistoricPoint,
+  FimsMeeting,
+  FimsMeetingUploadUrl,
   FimsMemberSummary,
   FimsPricePoint,
   FimsToken,
@@ -171,6 +173,60 @@ export function useFimsAddressBook(userId: number | undefined, account?: Account
     enabled: userId != null,
     queryFn: () => signedGetAll<FimsAddressBookEntry>('/address-book', { userId: String(userId) }),
     queryKey: ['fims', 'address-book', userId, account?.publicKey ?? 'anon'],
+  })
+}
+
+export function useFimsMeetings(account: Account | undefined, enabled = true) {
+  const signedGet = useFimsSignedGet(account)
+  return useQuery({
+    enabled,
+    queryFn: () => signedGet<FimsMeeting[]>('/meetings'),
+    queryKey: ['fims', 'meetings', account?.publicKey ?? 'anon'],
+  })
+}
+
+export function useFimsMeetingCreate(account: Account) {
+  const signedFetch = useFimsSignedFetch(account)
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (input: { date: string; notes?: string; title: string }) =>
+      signedFetch<FimsMeeting>('POST', '/meetings', input),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['fims', 'meetings'] }),
+  })
+}
+
+export function useFimsMeetingUpdate(account: Account) {
+  const signedFetch = useFimsSignedFetch(account)
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: ({
+      id,
+      ...input
+    }: {
+      date?: string
+      durationSec?: null | number
+      id: number
+      notes?: string
+      title?: string
+    }) => signedFetch<FimsMeeting>('PATCH', `/meetings/${id}`, input),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['fims', 'meetings'] }),
+  })
+}
+
+export function useFimsMeetingDelete(account: Account) {
+  const signedFetch = useFimsSignedFetch(account)
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (id: number) => signedFetch<string>('DELETE', `/meetings/${id}`),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['fims', 'meetings'] }),
+  })
+}
+
+export function useFimsMeetingUploadUrl(account: Account) {
+  const signedFetch = useFimsSignedFetch(account)
+  return useMutation({
+    mutationFn: ({ bytes, id, mime }: { bytes: number; id: number; mime: string }) =>
+      signedFetch<FimsMeetingUploadUrl>('POST', `/meetings/${id}/upload-url`, { bytes, mime }),
   })
 }
 
