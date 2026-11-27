@@ -31,6 +31,7 @@ import {
 import { useFimsCurrency } from './data-access/use-fims-currency.tsx'
 import { FimsUiMemberSummary } from './fims-ui-member-summary.tsx'
 import { FimsUiPortfolioExtras } from './fims-ui-portfolio-extras.tsx'
+import { FimsUiPrivacyCard } from './fims-ui-privacy-card.tsx'
 
 // Feeds the portfolio with the protocol's own prices (the `tokens` table,
 // EUR per unit) and the user's display currency: FiMs, FLiP and FiMsSOL have
@@ -166,6 +167,7 @@ function FimsMemberHeaderSource({ address, balances, balancesLoading }: Portfoli
   return (
     <UiCard title={member?.name}>
       {member && summary.data ? <FimsUiMemberSummary summary={summary.data} /> : null}
+      <FimsUiPrivacyCard />
       <FimsUiPortfolioExtras
         assets={assets}
         historic={historic.data ?? []}

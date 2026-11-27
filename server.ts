@@ -23,6 +23,12 @@ import {
   verifyMediaGet,
   verifyMediaPut,
 } from './apps/api/src/media.ts'
+import {
+  consumePrivacyRelayQuota,
+  privacyRelayBodyValid,
+  privacyRelayRoute,
+  relayPrivacyRequest,
+} from './apps/api/src/privacy-relay.ts'
 
 // Long-running process: bound every neon() HTTP query so a silently-dead
 // socket degrades to the rate-limiter's memory fallback instead of hanging
@@ -70,6 +76,39 @@ async function readBody(req: IncomingMessage): Promise<Buffer | undefined> {
   const chunks: Buffer[] = []
   for await (const chunk of req) chunks.push(chunk as Buffer)
   return chunks.length ? Buffer.concat(chunks) : undefined
+}
+
+async function servePrivacyRelay(req: IncomingMessage, res: ServerResponse, pathname: string): Promise<boolean> {
+  const parsed = new URL(req.url ?? '/', 'http://localhost')
+  const route = privacyRelayRoute(pathname, parsed.search)
+  if (!route || route.method !== req.method) return false
+  for (const [name, value] of Object.entries(SECURITY_HEADERS)) res.setHeader(name, value)
+  const ip = headerValue(req.headers['x-forwarded-for'])?.split(',')[0]?.trim() ?? 'unknown'
+  if (!consumePrivacyRelayQuota(ip)) {
+    jsonResponse(res, 429, { error: 'privacy relay quota exceeded — retry in a few minutes' })
+    return true
+  }
+  const body = (await readBody(req)) ?? Buffer.alloc(0)
+  if (!privacyRelayBodyValid(route, body)) {
+    jsonResponse(res, 400, { error: 'unsupported privacy relay payload' })
+    return true
+  }
+  try {
+    const headers = new Headers()
+    for (const [name, value] of Object.entries(req.headers)) {
+      if (value === undefined) continue
+      headers.set(name, Array.isArray(value) ? value.join(', ') : value)
+    }
+    const response = await relayPrivacyRequest(route, new Request('http://localhost', { headers }), body)
+    res.statusCode = response.status
+    response.headers.forEach((value, name) => {
+      res.setHeader(name, value)
+    })
+    res.end(Buffer.from(await response.arrayBuffer()))
+  } catch {
+    jsonResponse(res, 503, { error: 'privacy relay unavailable' })
+  }
+  return true
 }
 
 async function serveApi(req: IncomingMessage, res: ServerResponse, pathname: string) {
@@ -297,6 +336,16 @@ createServer((req, res) => {
       if (!res.headersSent) jsonResponse(res, 500, { error: 'internal error' })
       else res.end()
     })
+  if (url.pathname.startsWith('/api/fims/privacy/devnet/'))
+    return void servePrivacyRelay(req, res, url.pathname)
+      .then((handled) => {
+        if (!handled) jsonResponse(res, 404, { error: 'not found' })
+      })
+      .catch((e) => {
+        console.error('[privacy relay] failed:', e)
+        if (!res.headersSent) jsonResponse(res, 500, { error: 'internal error' })
+        else res.end()
+      })
   if (url.pathname.startsWith('/api/'))
     return void serveApi(req, res, url.pathname).catch((e) => {
       console.error('[api] failed:', e)

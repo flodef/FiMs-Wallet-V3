@@ -95,6 +95,8 @@
   "pageGeneralLanguage": "Idioma",
   "pageGeneralLanguageAuto": "Auto (navegador)",
   "pageGeneralName": "General",
+  "pageGeneralPrivacyDevnet": "Saldo privado (experimental, devnet)",
+  "pageGeneralPrivacyDevnetHint": "Muestra una tarjeta experimental de saldo privado en devnet. Helius genera las pruebas en un enclave atestado, que recibe la transacción en claro y la clave de nullifier para probar. Importes y activos se ocultan on-chain, pero emisor y receptor siguen siendo públicos; los depósitos desde el saldo público son visibles.",
   "pageGeneralReset": "Restablecer aplicación",
   "pageGeneralSecurity": "Seguridad",
   "pageGeneralSecurityPasskey": "Desbloqueo biométrico (passkey)",

@@ -1,5 +1,6 @@
 {
   "dependencies": {
+    "@heliuslabs/spr": "catalog:",
     "@solana/kit": "catalog:",
     "@solana/wallet-standard-chains": "catalog:",
     "@solana/wallet-standard-features": "catalog:",

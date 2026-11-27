@@ -1,6 +1,7 @@
 {
   "dependencies": {
     "@effect/platform": "catalog:",
+    "@heliuslabs/spr": "catalog:",
     "@jac0xb/ballista": "file:vendor/jac0xb-ballista-1.0.0.tgz",
     "@neondatabase/serverless": "catalog:",
     "@noble/curves": "catalog:",

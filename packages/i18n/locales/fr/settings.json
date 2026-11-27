@@ -95,6 +95,8 @@
   "pageGeneralLanguage": "Langue",
   "pageGeneralLanguageAuto": "Auto (navigateur)",
   "pageGeneralName": "Général",
+  "pageGeneralPrivacyDevnet": "Solde privé (expérimental, devnet)",
+  "pageGeneralPrivacyDevnetHint": "Affiche une carte expérimentale de solde privé sur devnet. Les preuves sont générées par Helius dans une enclave attestée, qui reçoit la transaction en clair et la clé de nullifier pour les calculer. Montants et actifs sont cachés on-chain, mais émetteur et destinataire restent publics ; les dépôts depuis le solde public sont visibles.",
   "pageGeneralReset": "Réinitialiser l'application",
   "pageGeneralSecurity": "Sécurité",
   "pageGeneralSecurityPasskey": "Déverrouillage biométrique (passkey)",

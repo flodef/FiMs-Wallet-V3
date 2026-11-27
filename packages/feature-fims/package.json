@@ -1,5 +1,6 @@
 {
   "dependencies": {
+    "@heliuslabs/spr": "catalog:",
     "@solana-program/stake": "catalog:",
     "@solana-program/token": "catalog:",
     "@solana-program/token-2022": "catalog:",
@@ -18,6 +19,7 @@
     "@workspace/solana-client": "workspace:*",
     "@workspace/solana-client-react": "workspace:*",
     "@workspace/ui": "workspace:*",
+    "@workspace/vault-react": "workspace:*",
     "bn.js": "5.2.2",
     "react-router": "catalog:",
     "recharts": "catalog:",

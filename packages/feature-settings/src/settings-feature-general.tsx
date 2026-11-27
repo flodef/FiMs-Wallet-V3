@@ -7,6 +7,7 @@ import { useSettingsPage } from './data-access/use-settings-page.tsx'
 import { SettingsFeatureGeneralApiSettings } from './settings-feature-general-api-settings.tsx'
 import { SettingsFeatureGeneralExplorer } from './settings-feature-general-explorer.tsx'
 import { SettingsFeatureGeneralLanguage } from './settings-feature-general-language.tsx'
+import { SettingsFeatureGeneralPrivacy } from './settings-feature-general-privacy.tsx'
 import { SettingsFeatureGeneralSecurity } from './settings-feature-general-security.tsx'
 import { SettingsFeatureGeneralSendCap } from './settings-feature-general-send-cap.tsx'
 import { SettingsFeatureGeneralTheme } from './settings-feature-general-theme.tsx'
@@ -36,6 +37,7 @@ export function SettingsFeatureGeneral() {
         <SettingsFeatureGeneralWallpaper />
         <SettingsFeatureGeneralSendCap />
         <SettingsFeatureGeneralWithdrawal />
+        <SettingsFeatureGeneralPrivacy />
         <SettingsFeatureGeneralSecurity />
       </UiCard>
       {isAdmin ? (

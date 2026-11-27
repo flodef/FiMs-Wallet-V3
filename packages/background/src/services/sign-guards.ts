@@ -1,3 +1,5 @@
+// cspell:ignore TSPP
+import { isDerivationInput } from '@heliuslabs/spr/keypair'
 import { getTransactionDecoder } from '@solana/kit'
 
 // The API's canonical request signatures (packages/feature-fims fims-api.ts)
@@ -38,6 +40,13 @@ export function assertMessageSignable(message: Uint8Array): void {
     if (text.includes(marker)) {
       throw new Error('refusing to sign a wallet-API authentication message')
     }
+  }
+  // The SPR shielded-key derivation signature is the master secret of the
+  // private wallet. It must only ever be produced by our own privacy flow,
+  // never at a dApp's request — reject both the bare payload and the Solana
+  // off-chain message envelope carrying it.
+  if (isDerivationInput(message) || new TextDecoder().decode(message).includes('TSPP/derive/')) {
+    throw new Error('refusing to sign a privacy-key derivation message')
   }
   if (isLikelyTransaction(message)) {
     throw new Error('refusing to sign a transaction as a message')

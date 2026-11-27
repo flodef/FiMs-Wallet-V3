@@ -8,6 +8,7 @@ export const settingKeySchema = z.enum([
   'fimsCurrency',
   'fimsLastSeenTransaction',
   'language',
+  'privacyDevnetEnabled',
   'sendCapEur',
   'theme',
   'themeWallpaper',
