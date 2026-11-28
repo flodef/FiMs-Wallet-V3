@@ -1,3 +1,4 @@
+import { useNetworkActive } from '@workspace/db-react/use-network-active'
 import { useSetting } from '@workspace/db-react/use-setting'
 import { useTranslation } from '@workspace/i18n'
 import { Label } from '@workspace/ui/components/label'
@@ -8,7 +9,9 @@ export function SettingsFeatureGeneralPrivacy() {
   const { t } = useTranslation('settings')
   const id = useId()
   const [enabled, setEnabled] = useSetting('privacyDevnetEnabled')
+  const network = useNetworkActive()
   const checked = enabled === 'true'
+  if (network.type !== 'solana:devnet') return null
   return (
     <div className="space-y-2">
       <div className="flex items-center gap-3">

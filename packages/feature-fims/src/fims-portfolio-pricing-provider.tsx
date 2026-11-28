@@ -167,7 +167,7 @@ function FimsMemberHeaderSource({ address, balances, balancesLoading }: Portfoli
   return (
     <UiCard title={member?.name}>
       {member && summary.data ? <FimsUiMemberSummary summary={summary.data} /> : null}
-      <FimsUiPrivacyCard />
+      <FimsUiPrivacyCard balances={balances} />
       <FimsUiPortfolioExtras
         assets={assets}
         historic={historic.data ?? []}
