@@ -254,11 +254,15 @@ async function sendDelegateTx(ixs: Instruction[]): Promise<Signature> {
 // chain reads
 // ---------------------------------------------------------------------------
 
-export async function readStrategyState(rpc = createSolanaRpc(rpcUrl())): Promise<StrategyStateParsed> {
+export async function readStrategyState(rpc = createSolanaRpc(rpcUrl())): Promise<StrategyStateParsed | null> {
   const stateAddr = await statePda()
   const res = await rpcCall(() => rpc.getAccountInfo(stateAddr, { encoding: 'base64' }).send())
   const data = res.value?.data
-  if (!data) throw new Error('strategy state account not found — program not initialized?')
+  // Account absent = program not initialized yet (pre-deploy). Null, not a
+  // throw: the keeper pass must survive it — the tontine reconcile, queued
+  // redeem settlement and price syncs piggyback on the same cron tick and
+  // are unrelated to the strategy program. RPC failures still throw.
+  if (!data) return null
   return parseStrategyState(typeof data === 'string' ? bytes(data) : bytes(data[0]))
 }
 
@@ -438,6 +442,7 @@ async function runStrategyPassUnlocked(db: Db): Promise<DelegatePassReport> {
   const signer = await delegateSigner()
   const rpc = createSolanaRpc(rpcUrl())
   const state = await readStrategyState(rpc)
+  if (!state) return { deposits: [], skipped: 'program not initialized' }
   if (state.delegate !== signer.address) {
     throw new Error(`delegate key mismatch: signer=${signer.address} state.delegate=${state.delegate}`)
   }
@@ -673,41 +678,50 @@ export async function strategyHealth(db: Db): Promise<StrategyHealth> {
   try {
     const rpc = createSolanaRpc(rpcUrl())
     const state = await readStrategyState(rpc)
-    delegate = state.delegate
-    if (state.paused) issues.push('strategy paused')
-    delegateLamports = Number((await rpc.getBalance(state.delegate).send()).value)
-    if (delegateLamports < 1_000_000) issues.push(`delegate low on fees: ${delegateLamports} lamports`)
+    // Null state = pre-deploy: the strategy-specific checks below are skipped
+    // rather than reported — the monitor's value right now is the freshness /
+    // quote / failed-ops canaries, and the deploy + initialize sequence is
+    // verified manually anyway. Once initialized, state exists and the full
+    // checks apply.
+    if (state) {
+      delegate = state.delegate
+      if (state.paused) issues.push('strategy paused')
+      delegateLamports = Number((await rpc.getBalance(state.delegate).send()).value)
+      if (delegateLamports < 1_000_000) issues.push(`delegate low on fees: ${delegateLamports} lamports`)
 
-    const pending = await listPendingDeposits(rpc)
-    pendingDeposits = pending.length
-    const now = Date.now()
-    for (const dep of pending) {
-      const row = await db.query.strategyOps.findFirst({ where: eq(strategyOps.depositPda, dep.pda) })
-      const ageSec = row ? (now - new Date(row.firstSeenAt).getTime()) / 1000 : 0
-      if (!row || ageSec > alertAgeSecs()) staleDeposits++
-    }
-    if (staleDeposits > 0) issues.push(`${staleDeposits} deposit(s) pending longer than ${alertAgeSecs()}s`)
+      const pending = await listPendingDeposits(rpc)
+      pendingDeposits = pending.length
+      const now = Date.now()
+      for (const dep of pending) {
+        const row = await db.query.strategyOps.findFirst({ where: eq(strategyOps.depositPda, dep.pda) })
+        const ageSec = row ? (now - new Date(row.firstSeenAt).getTime()) / 1000 : 0
+        if (!row || ageSec > alertAgeSecs()) staleDeposits++
+      }
+      if (staleDeposits > 0) issues.push(`${staleDeposits} deposit(s) pending longer than ${alertAgeSecs()}s`)
 
-    // Position-account health: right owner, expected minimum size, and the
-    // position NFT mint still where the program reads it. An upstream
-    // upgrade that changed the layout turns delegate ops into reverts —
-    // surface it here instead.
-    for (const strategy of state.strategies) {
-      const pda = await positionPda(strategy)
-      const position = await rpc.getAccountInfo(pda, { encoding: 'base64' }).send()
-      if (!position.value) {
-        issues.push(`strategy ${strategy.positionId}: position account missing`)
-        continue
-      }
-      if (position.value.owner !== strategy.vaultsProgram) {
-        issues.push(`strategy ${strategy.positionId}: position owner changed`)
-        continue
-      }
-      const data = Buffer.from(position.value.data[0], 'base64')
-      if (data.length < POSITION_LEN) {
-        issues.push(`strategy ${strategy.positionId}: position shrank to ${data.length}B`)
-      } else if (encodeBase58(data.subarray(POSITION_MINT_OFF, POSITION_MINT_OFF + 32)) !== strategy.positionNftMint) {
-        issues.push(`strategy ${strategy.positionId}: position mint field drifted`)
+      // Position-account health: right owner, expected minimum size, and the
+      // position NFT mint still where the program reads it. An upstream
+      // upgrade that changed the layout turns delegate ops into reverts —
+      // surface it here instead.
+      for (const strategy of state.strategies) {
+        const pda = await positionPda(strategy)
+        const position = await rpc.getAccountInfo(pda, { encoding: 'base64' }).send()
+        if (!position.value) {
+          issues.push(`strategy ${strategy.positionId}: position account missing`)
+          continue
+        }
+        if (position.value.owner !== strategy.vaultsProgram) {
+          issues.push(`strategy ${strategy.positionId}: position owner changed`)
+          continue
+        }
+        const data = Buffer.from(position.value.data[0], 'base64')
+        if (data.length < POSITION_LEN) {
+          issues.push(`strategy ${strategy.positionId}: position shrank to ${data.length}B`)
+        } else if (
+          encodeBase58(data.subarray(POSITION_MINT_OFF, POSITION_MINT_OFF + 32)) !== strategy.positionNftMint
+        ) {
+          issues.push(`strategy ${strategy.positionId}: position mint field drifted`)
+        }
       }
     }
   } catch (error) {

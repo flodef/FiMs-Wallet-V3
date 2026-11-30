@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { encodeBase58, parseMemberDeposit, parseStrategyState, vaultAta } from './strategy-codec'
-import { issueSharesIx } from './strategy-delegate'
+import { issueSharesIx, readStrategyState } from './strategy-delegate'
 
 const PK = (n: number) => Uint8Array.from({ length: 32 }, (_, i) => (n + i) % 256)
 const u64le = (n: bigint) => new Uint8Array(new BigUint64Array([n]).buffer)
@@ -165,6 +165,75 @@ describe('vaultAta', () => {
       // ASSERT
       expect(a).toBe(b)
       expect(a).toMatch(/^[1-9A-HJ-NP-Za-km-z]{32,44}$/)
+    })
+  })
+})
+
+describe('readStrategyState', () => {
+  beforeEach(() => {
+    vi.stubGlobal('fetch', vi.fn())
+  })
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  describe('expected behavior', () => {
+    it('should return null when the state account does not exist (program not initialized)', async () => {
+      // ARRANGE
+      expect.assertions(1)
+      vi.mocked(fetch).mockResolvedValueOnce(
+        new Response(JSON.stringify({ jsonrpc: '2.0', result: { context: { slot: 1 }, value: null } }), {
+          status: 200,
+        }),
+      )
+
+      // ACT
+      const result = await readStrategyState()
+
+      // ASSERT
+      expect(result).toBeNull()
+    })
+
+    it('should parse the state when the account exists', async () => {
+      // ARRANGE
+      expect.assertions(2)
+      const dataB64 = Buffer.from(stateBytes()).toString('base64')
+      vi.mocked(fetch).mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            jsonrpc: '2.0',
+            result: { context: { slot: 1 }, value: { data: [dataB64, 'base64'], lamports: 1, owner: 'x' } },
+          }),
+          { status: 200 },
+        ),
+      )
+
+      // ACT
+      const result = await readStrategyState()
+
+      // ASSERT
+      expect(result).not.toBeNull()
+      expect(result?.delegate).toBe(encodeBase58(PK(2)))
+    })
+  })
+
+  describe('unexpected behavior', () => {
+    beforeEach(() => {
+      vi.spyOn(console, 'log').mockImplementation(() => {})
+    })
+
+    afterEach(() => {
+      vi.restoreAllMocks()
+    })
+
+    it('should throw when the RPC call fails', async () => {
+      // ARRANGE
+      expect.assertions(1)
+      vi.mocked(fetch).mockRejectedValueOnce(new Error('network down'))
+
+      // ACT & ASSERT
+      await expect(readStrategyState()).rejects.toThrow()
     })
   })
 })
