@@ -262,7 +262,10 @@ export async function syncUserHistoric(db: Db, now = new Date()): Promise<{ inse
   if (now.getTime() - lastSync < USER_HISTORIC_MIN_INTERVAL_MS) return { inserted: 0, skipped: 'fresh' }
 
   const firstPriceRows = await db.execute(sql`SELECT min(${prices.date}) AS first FROM ${prices}`)
-  const firstPriceDate = (firstPriceRows.rows[0] as { first: Date | null } | undefined)?.first
+  // db.execute is raw SQL — it bypasses drizzle's column mapping, so the neon
+  // HTTP driver hands the timestamp back as an ISO string, not a Date.
+  const firstPriceRaw = (firstPriceRows.rows[0] as { first: string | Date | null } | undefined)?.first
+  const firstPriceDate = firstPriceRaw ? new Date(firstPriceRaw) : null
   if (!firstPriceDate) return { inserted: 0, skipped: 'no prices' }
   // Only month starts whose price lookup can succeed — prices begin ~Oct
   // 2025, so the earliest boundary we can price is the following month start.

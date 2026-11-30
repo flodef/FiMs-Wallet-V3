@@ -4,7 +4,7 @@ import { PGlite } from '@electric-sql/pglite'
 import { drizzle } from 'drizzle-orm/pglite'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Db } from './db/service.js'
-import { memberCirculation, monthStart, netInvested, summarizeMember } from './member-stats.js'
+import { memberCirculation, monthStart, netInvested, summarizeMember, syncUserHistoric } from './member-stats.js'
 
 const NOW = new Date('2026-10-27T12:00:00Z')
 
@@ -289,6 +289,120 @@ describe('memberCirculation', () => {
 
       // ACT & ASSERT
       await expect(memberCirculation(brokenDb)).rejects.toThrow('db down')
+    })
+  })
+})
+
+// end-to-end over pglite: the raw `min(date)` execute bypasses drizzle column
+// mapping and broke the sync in production for months (string vs Date).
+describe('syncUserHistoric', () => {
+  let pg: PGlite
+  let db: Db
+
+  beforeAll(async () => {
+    pg = new PGlite()
+    await pg.exec(`
+      CREATE TABLE users (id serial PRIMARY KEY, name text NOT NULL);
+      CREATE TABLE transactions (
+        id serial PRIMARY KEY,
+        address text NOT NULL DEFAULT '',
+        user_id integer REFERENCES users(id),
+        type text,
+        token text,
+        amount numeric,
+        cost numeric NOT NULL DEFAULT 0,
+        date timestamp NOT NULL,
+        donation_amount numeric,
+        donation_target text,
+        movement numeric NOT NULL DEFAULT 0
+      );
+      CREATE TABLE prices (token text NOT NULL, price numeric NOT NULL, date timestamp NOT NULL, PRIMARY KEY (token, date));
+      CREATE TABLE fims_settings (key text PRIMARY KEY, value text NOT NULL, updated_at timestamp NOT NULL DEFAULT now());
+      CREATE TABLE user_historic (
+        user_id integer NOT NULL REFERENCES users(id),
+        date timestamp NOT NULL,
+        invested numeric NOT NULL,
+        total numeric,
+        PRIMARY KEY (user_id, date)
+      );
+    `)
+    db = drizzle(pg) as unknown as Db
+  })
+
+  beforeEach(async () => {
+    await pg.exec('TRUNCATE transactions, users, prices, fims_settings, user_historic RESTART IDENTITY')
+  })
+
+  afterAll(async () => {
+    await pg.close()
+  })
+
+  describe('expected behavior', () => {
+    it('should rebuild monthly totals from the ledger and price series', async () => {
+      // ARRANGE
+      expect.assertions(4)
+      await pg.exec(`INSERT INTO users (name) VALUES ('Alice')`)
+      await pg.query(
+        `INSERT INTO transactions (user_id, type, token, amount, cost, date, movement) VALUES (1,'deposit','FSOL','10',0,$1,1000)`,
+        ['2025-11-15T00:00:00Z'],
+      )
+      const priceRows = [
+        ['2025-10-20T00:00:00Z', 100],
+        ['2025-11-05T00:00:00Z', 110],
+        ['2025-12-05T00:00:00Z', 120],
+        ['2026-01-05T00:00:00Z', 130],
+      ]
+      for (const [date, price] of priceRows) {
+        await pg.query(`INSERT INTO prices (token, price, date) VALUES ('fluid SOL (FSOL)', $1, $2)`, [price, date])
+      }
+
+      // ACT
+      const result = await syncUserHistoric(db, new Date('2026-01-15T12:00:00Z'))
+
+      // ASSERT — Nov/Dec/Jan month starts, priced at the latest series point before each.
+      // Nov 1 is empty: the mid-November deposit only counts from the Dec 1 snapshot on.
+      expect(result.inserted).toBe(3)
+      const rows = await pg.query(
+        `SELECT date, invested::float AS invested, total::float AS total FROM user_historic ORDER BY date`,
+      )
+      expect(rows.rows).toHaveLength(3)
+      expect(rows.rows.map((r) => (r as { invested: number }).invested)).toEqual([0, 1000, 1000])
+      expect(rows.rows.map((r) => (r as { total: number }).total)).toEqual([0, 1100, 1200])
+    })
+
+    it('should skip the sync when it ran recently', async () => {
+      // ARRANGE
+      expect.assertions(1)
+      await pg.query(`INSERT INTO fims_settings (key, value) VALUES ('user_historic_synced_at', $1)`, [
+        new Date('2026-01-15T01:00:00Z').toISOString(),
+      ])
+
+      // ACT
+      const result = await syncUserHistoric(db, new Date('2026-01-15T12:00:00Z'))
+
+      // ASSERT
+      expect(result.skipped).toBe('fresh')
+    })
+  })
+
+  describe('unexpected behavior', () => {
+    beforeEach(() => {
+      vi.spyOn(console, 'log').mockImplementation(() => {})
+    })
+
+    afterEach(() => {
+      vi.restoreAllMocks()
+    })
+
+    it('should report no prices when the prices table is empty', async () => {
+      // ARRANGE
+      expect.assertions(1)
+
+      // ACT
+      const result = await syncUserHistoric(db, new Date('2026-01-15T12:00:00Z'))
+
+      // ASSERT
+      expect(result.skipped).toBe('no prices')
     })
   })
 })
