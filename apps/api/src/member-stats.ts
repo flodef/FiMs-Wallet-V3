@@ -317,13 +317,11 @@ export async function syncUserHistoric(db: Db, now = new Date()): Promise<{ inse
     const rows = byUser.get(userId) ?? []
     const firstTx = rows[0]?.date
     if (!firstTx) continue
-    const start = new Date(Math.max(earliest.getTime(), monthStart(firstTx).getTime()))
-    const cursor = monthStart(now)
-    while (cursor.getTime() >= start.getTime()) {
+    const snapshotAt = (at: Date) => {
       let invested = 0
       const units = new Map<string, number>()
       for (const row of rows) {
-        if (row.date >= cursor) continue
+        if (row.date >= at) continue
         invested += netInvested(row)
         if (row.type !== 'donation' && row.token && row.amount != null) {
           units.set(row.token, (units.get(row.token) ?? 0) + Number(row.amount) - Number(row.donationAmount ?? 0))
@@ -332,12 +330,22 @@ export async function syncUserHistoric(db: Db, now = new Date()): Promise<{ inse
       const total = symbols.reduce((sum, symbol) => {
         const tokenUnits = units.get(symbol) ?? 0
         if (tokenUnits === 0) return sum
-        const price = priceAt(seriesBySymbol.get(symbol) ?? [], cursor)
+        const price = priceAt(seriesBySymbol.get(symbol) ?? [], at)
         return price === null ? sum : sum + tokenUnits * price
       }, 0)
-      upserts.push({ date: new Date(cursor), invested, total, userId })
+      upserts.push({ date: new Date(at), invested, total, userId })
+    }
+    const start = new Date(Math.max(earliest.getTime(), monthStart(firstTx).getTime()))
+    const cursor = monthStart(now)
+    while (cursor.getTime() >= start.getTime()) {
+      snapshotAt(cursor)
       cursor.setUTCMonth(cursor.getUTCMonth() - 1)
     }
+    // Current-value row at sync time: the ETL this replaces wrote near-daily
+    // rows, the perf chart expects that resolution, and the freshness monitor
+    // is blind without them — month starts alone read as stale two days into
+    // every month. One extra row per member per sync, merged on conflict.
+    if (now.getTime() > start.getTime()) snapshotAt(now)
   }
 
   for (let i = 0; i < upserts.length; i += 200) {

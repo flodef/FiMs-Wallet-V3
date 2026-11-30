@@ -359,15 +359,16 @@ describe('syncUserHistoric', () => {
       // ACT
       const result = await syncUserHistoric(db, new Date('2026-01-15T12:00:00Z'))
 
-      // ASSERT — Nov/Dec/Jan month starts, priced at the latest series point before each.
-      // Nov 1 is empty: the mid-November deposit only counts from the Dec 1 snapshot on.
-      expect(result.inserted).toBe(3)
+      // ASSERT — Nov/Dec/Jan month starts plus the current-value row at sync time,
+      // priced at the latest series point before each. Nov 1 is empty: the
+      // mid-November deposit only counts from the Dec 1 snapshot on.
+      expect(result.inserted).toBe(4)
       const rows = await pg.query(
         `SELECT date, invested::float AS invested, total::float AS total FROM user_historic ORDER BY date`,
       )
-      expect(rows.rows).toHaveLength(3)
-      expect(rows.rows.map((r) => (r as { invested: number }).invested)).toEqual([0, 1000, 1000])
-      expect(rows.rows.map((r) => (r as { total: number }).total)).toEqual([0, 1100, 1200])
+      expect(rows.rows).toHaveLength(4)
+      expect(rows.rows.map((r) => (r as { invested: number }).invested)).toEqual([0, 1000, 1000, 1000])
+      expect(rows.rows.map((r) => (r as { total: number }).total)).toEqual([0, 1100, 1200, 1300])
     })
 
     it('should skip the sync when it ran recently', async () => {
