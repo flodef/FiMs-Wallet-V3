@@ -8,6 +8,7 @@ import { createReadStream, createWriteStream, existsSync } from 'node:fs'
 import { mkdir, readFile, rename, stat, unlink } from 'node:fs/promises'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { extname, join, normalize } from 'node:path'
+import { finished } from 'node:stream/promises'
 import { fileURLToPath } from 'node:url'
 
 import { neonConfig } from '@neondatabase/serverless'
@@ -249,13 +250,6 @@ async function serveMeetingMedia(req: IncomingMessage, res: ServerResponse, path
   }
 }
 
-async function waitForClose(stream: NodeJS.WritableStream) {
-  await new Promise<void>((resolve, reject) => {
-    stream.once('close', resolve)
-    stream.once('error', reject)
-  })
-}
-
 async function receiveMeetingUpload(req: IncomingMessage, res: ServerResponse, meetingId: number) {
   if (mediaUnavailable(res)) return
   const config = mediaConfig()
@@ -277,6 +271,14 @@ async function receiveMeetingUpload(req: IncomingMessage, res: ServerResponse, m
   await mkdir(config.dir, { recursive: true })
   const temporary = join(config.dir, `.upload-${randomBytes(8).toString('hex')}.tmp`)
   const output = createWriteStream(temporary, { flags: 'wx' })
+  // A write failure (ENOSPC on a full volume, EIO...) fires the stream 'error'
+  // event asynchronously — outside any drain/close listener window it is an
+  // uncaught exception and crashes the whole service. `finished` captures it
+  // from the start so the upload fails with a clean response instead.
+  const outputDone = finished(output).then(
+    () => null,
+    (error) => error as NodeJS.ErrnoException,
+  )
   const hash = createHash('sha256')
   let bytes = 0
   let tooLarge = false
@@ -290,14 +292,19 @@ async function receiveMeetingUpload(req: IncomingMessage, res: ServerResponse, m
       }
       hash.update(buffer)
       if (!output.write(buffer)) {
-        await new Promise<void>((resolve, reject) => {
+        await new Promise<void>((resolve) => {
           output.once('drain', resolve)
-          output.once('error', reject)
         })
       }
     }
     output.end()
-    await waitForClose(output)
+    const writeFailure = await outputDone
+    if (writeFailure) {
+      await unlink(temporary).catch(() => {})
+      console.error('[media upload] write failed:', writeFailure.message)
+      const status = writeFailure.code === 'ENOSPC' ? 507 : 500
+      return jsonResponse(res, status, { error: 'audio storage write failed' })
+    }
     if (tooLarge) {
       await unlink(temporary).catch(() => {})
       return jsonResponse(res, 413, { error: 'audio file exceeds 300 MB' })
