@@ -49,6 +49,10 @@ const config: CSpellSettings = {
   useGitignore: true,
   words: [
     'Mseurs',
+    'IMPORTRANGE',
+    'gsheets',
+    'DefiLlama',
+    'llama',
     'borsh',
     'deployables',
     'ellipsified',
