@@ -10,7 +10,7 @@ import {
   signTransactionWithSigners,
 } from '@solana/kit'
 import { fetchMint, findAssociatedTokenPda } from '@solana-program/token'
-import { useMutation, useQuery } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { Account } from '@workspace/db/account/account'
 import type { Network } from '@workspace/db/network/network'
 import { useAccountGetTransactionSigner } from '@workspace/db-react/use-account-get-transaction-signer'
@@ -22,6 +22,9 @@ import { createTransferInstructionsSol } from '@workspace/solana-client/create-t
 import { createTransferInstructionsSpl } from '@workspace/solana-client/create-transfer-instructions-spl'
 import { inspectWireTransaction } from '@workspace/solana-client/inspect-wire-transaction'
 import type { SolanaClient } from '@workspace/solana-client/solana-client'
+import { getAccountInfoQueryOptions } from '@workspace/solana-client-react/use-get-account-info'
+import { getBalanceQueryOptions } from '@workspace/solana-client-react/use-get-balance'
+import { getTokenAccountsQueryOptions } from '@workspace/solana-client-react/use-get-token-accounts'
 import { useSolanaClient } from '@workspace/solana-client-react/use-solana-client'
 import { useCallback } from 'react'
 import { z } from 'zod'
@@ -58,6 +61,7 @@ const JUPITER_API = 'https://api.jup.ag'
 function useSignAndSendTransaction({ account, network }: { account: Account; network: Network }) {
   const client = useSolanaClient({ network })
   const accountSecretKey = useAccountSecretKey()
+  const queryClient = useQueryClient()
   return useCallback(
     async (
       base64Transaction: string,
@@ -81,9 +85,30 @@ function useSignAndSendTransaction({ account, network }: { account: Account; net
       const signed = await signTransactionWithSigners([signer], decoded)
       const sendTransaction = sendTransactionWithoutConfirmingFactory({ rpc: client.rpc })
       await sendTransaction(signed, { commitment: 'confirmed' })
+      // Post-operation refresh: the send does not wait for confirmation, so a
+      // single immediate invalidation would refetch pre-tx state and cache it.
+      // Stagger the invalidations (same pattern as the dashboard) — the member
+      // sees their balances converge within seconds instead of waiting for the
+      // next chain-events webhook poll. Targeted to the signer's own balance
+      // queries only: operations are rare, so a few extra refetches cost less
+      // than the confusion of a stale portfolio.
+      const owner = account.publicKey as Address
+      const invalidate = () => {
+        void queryClient.invalidateQueries({
+          queryKey: getBalanceQueryOptions({ address: owner, client, network }).queryKey,
+        })
+        void queryClient.invalidateQueries({
+          queryKey: getAccountInfoQueryOptions({ address: owner, client, network }).queryKey,
+        })
+        void queryClient.invalidateQueries({
+          queryKey: getTokenAccountsQueryOptions({ address: owner, client, network }).queryKey,
+        })
+      }
+      invalidate()
+      for (const ms of [4_000, 12_000, 30_000]) setTimeout(invalidate, ms)
       return getSignatureFromTransaction(signed)
     },
-    [account, accountSecretKey, client],
+    [account, accountSecretKey, client, queryClient],
   )
 }
 
