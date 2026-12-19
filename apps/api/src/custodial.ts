@@ -74,7 +74,7 @@ function custodialSecretKey(): Uint8Array {
 // Cache the signer per process — instructions and the fee payer must share
 // the same signer instance or @solana/signers dedup rejects the message.
 let custodialSignerPromise: Promise<TransactionSigner> | undefined
-function custodialSigner(): Promise<TransactionSigner> {
+export function custodialSigner(): Promise<TransactionSigner> {
   if (!custodialSignerPromise) {
     custodialSignerPromise = createBackendSigner('CUSTODIAL', custodialSecretKey)
   }
@@ -277,7 +277,10 @@ export async function assertCustodySimulation(wire: string, custody: Address, gu
 // is polled over HTTP (no websocket in the worker); ~30 s worst case. The
 // custody guard simulates the signed transaction first and aborts on any
 // undeclared debit of a custody account.
-async function sendCustodialTransaction(instructions: Instruction[], guard: CustodyGuard = {}): Promise<Signature> {
+export async function sendCustodialTransaction(
+  instructions: Instruction[],
+  guard: CustodyGuard = {},
+): Promise<Signature> {
   const signer = await custodialSigner()
   const rpc = createSolanaRpc(rpcUrl())
   const { value: latestBlockhash } = await rpcCall(() => rpc.getLatestBlockhash().send())

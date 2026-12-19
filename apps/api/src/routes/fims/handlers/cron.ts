@@ -3,7 +3,11 @@ import { Effect } from 'effect'
 import { custodialAddress, custodialBackingStatus, custodialSweep } from '../../../custodial.js'
 import { tokens } from '../../../db/schema.js'
 import { DatabaseError, DatabaseService } from '../../../db/service.js'
+import { custodyTokenBalance } from '../../../leveraged/execute.js'
+import { keeperPass } from '../../../leveraged/keeper.js'
+import { fetchKaminoUsdg, fetchLendPositions } from '../../../leveraged/positions.js'
 import { leveragedStatus } from '../../../leveraged/status.js'
+import { fetchVaultParams } from '../../../leveraged/vaults.js'
 import { syncUserHistoric } from '../../../member-stats.js'
 import { syncPrices } from '../../../price-sync.js'
 import { AuthUnauthorized } from '../../../services/auth/service.js'
@@ -172,4 +176,47 @@ export const handleLeveragedStatus = () =>
       )
     }
     return report
+  })
+
+// One leveraged keeper pass — shadow unless FIMS_LEVERAGE_EXECUTE=1. Reports
+// per-position step completion so cron-job.org failure alerts can watch the
+// error field. DB-free by design like the status endpoint.
+export const handleLeveragedKeeperRun = () =>
+  Effect.gen(function* () {
+    const request = yield* HttpServerRequest.HttpServerRequest
+    if (!cronAuthorized(request.headers['x-strategy-secret'] ?? null)) {
+      return yield* Effect.fail(new AuthUnauthorized({ reason: 'invalid x-strategy-secret' }))
+    }
+    const report = yield* Effect.tryPromise({
+      catch: (cause) => new ChainUnavailable({ reason: cause instanceof Error ? cause.message : 'keeper run failed' }),
+      try: async () => {
+        const owner = `${await custodialAddress()}`
+        return await keeperPass(owner, {
+          custodyDebtBalance: async (mint) => custodyTokenBalance(mint, owner),
+          kamino: fetchKaminoUsdg,
+          positions: fetchLendPositions,
+          vaultParams: fetchVaultParams,
+        })
+      },
+    })
+    return {
+      acted: report.acted,
+      executionEnabled: report.executionEnabled,
+      runs: report.outcomes.map((outcome) => ({
+        amountUsd: outcome.decision.amountUsd,
+        decision: outcome.decision.kind,
+        error:
+          outcome.execution?.results.find((result) => result.error !== null)?.error ??
+          (outcome.execution && !outcome.execution.completed ? 'incomplete' : null),
+        positionId: outcome.positionId,
+        product: outcome.product,
+        signatures: (outcome.execution?.results ?? [])
+          .map((result) => result.signature)
+          .filter((signature): signature is string => signature !== null),
+        stepsCompleted: (outcome.execution?.results ?? []).filter((result) => result.error === null).length,
+        stepsTotal: outcome.plan?.steps.length ?? 0,
+        vaultId: outcome.vaultId,
+      })),
+      skipped: report.skipped,
+    }
   })

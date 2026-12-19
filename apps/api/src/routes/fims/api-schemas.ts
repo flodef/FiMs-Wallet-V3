@@ -294,6 +294,25 @@ export class LeveragedBackingReport extends Schema.Class<LeveragedBackingReport>
   supplyUsd: Schema.Number,
 }) {}
 
+export class LeveragedKeeperRunRow extends Schema.Class<LeveragedKeeperRunRow>('LeveragedKeeperRunRow')({
+  amountUsd: Schema.Number,
+  decision: Schema.String,
+  error: Schema.NullOr(Schema.String),
+  positionId: Schema.Number,
+  product: Schema.String,
+  signatures: Schema.Array(Schema.String),
+  stepsCompleted: Schema.Number,
+  stepsTotal: Schema.Number,
+  vaultId: Schema.Number,
+}) {}
+
+export class LeveragedKeeperRunReport extends Schema.Class<LeveragedKeeperRunReport>('LeveragedKeeperRunReport')({
+  acted: Schema.Number,
+  executionEnabled: Schema.Boolean,
+  runs: Schema.Array(LeveragedKeeperRunRow),
+  skipped: Schema.Number,
+}) {}
+
 export class LeveragedStatusReport extends Schema.Class<LeveragedStatusReport>('LeveragedStatusReport')({
   backing: LeveragedBackingReport,
   harvestableUsd: Schema.Number,

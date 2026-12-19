@@ -18,7 +18,7 @@ const BASE_BORROW = {
 
 describe('planRepay', () => {
   describe('expected behavior', () => {
-    it('should plan withdraw + exact-out swap + repay when custody holds no debt token', () => {
+    it('should plan withdraw + exact-in swap + repay when custody holds no debt token', () => {
       // ARRANGE
       expect.assertions(4)
 
@@ -27,8 +27,8 @@ describe('planRepay', () => {
 
       // ASSERT
       expect(result.steps.map((step) => step.type)).toEqual(['kamino-withdraw', 'swap', 'lend-operate'])
-      expect(result.steps[1]?.swapMode).toBe('ExactOut')
-      expect(result.steps[1]?.swapAmountUnits).toBeCloseTo(1_000, 6)
+      expect(result.steps[1]?.swapMode).toBe('ExactIn')
+      expect(result.steps[1]?.swapAmountUnits).toBeCloseTo(1_010, 6)
       expect(result.debtDeltaUsd).toBe(-1_000)
     })
 
@@ -45,7 +45,7 @@ describe('planRepay', () => {
       expect(result.debtDeltaUsd).toBe(-1_000)
     })
 
-    it('should only swap the shortfall when custody partially covers the repay', () => {
+    it('should only withdraw for the shortfall when custody partially covers the repay', () => {
       // ARRANGE
       expect.assertions(2)
       const input = { ...BASE_REPAY, custodyDebtTokenUnits: 400 }
@@ -55,7 +55,7 @@ describe('planRepay', () => {
 
       // ASSERT
       expect(result.steps).toHaveLength(3)
-      expect(result.steps[1]?.swapAmountUnits).toBeCloseTo(600, 6)
+      expect(result.steps[1]?.swapAmountUnits).toBeCloseTo(606, 6)
     })
 
     it('should size the withdraw with the slippage buffer', () => {

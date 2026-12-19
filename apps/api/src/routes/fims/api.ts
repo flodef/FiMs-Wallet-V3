@@ -24,6 +24,7 @@ import {
   DelegateRunReport,
   FimsConfig,
   HistoricPoint,
+  LeveragedKeeperRunReport,
   LeveragedStatusReport,
   LinkUserAddressBody,
   MediaUnavailable,
@@ -635,6 +636,16 @@ export class FimsApi extends HttpApiGroup.make('Fims')
     HttpApiEndpoint.get('leveragedStatus', '/fims/leveraged/status')
       .annotate(OpenApi.Summary, 'Leveraged-loop positions health and backing invariant')
       .addSuccess(LeveragedStatusReport)
+      .addError(AuthUnauthorized, { status: 401 })
+      .addError(ChainUnavailable, { status: 503 }),
+  )
+  .add(
+    // One keeper pass over the leveraged positions — shadow by default,
+    // executing when FIMS_LEVERAGE_EXECUTE=1. DB-free: cron-job.org can hit
+    // it every few minutes without waking Neon.
+    HttpApiEndpoint.post('leveragedKeeperRun', '/fims/leveraged/keeper-run')
+      .annotate(OpenApi.Summary, 'Run one leveraged keeper pass (shadow or executing)')
+      .addSuccess(LeveragedKeeperRunReport)
       .addError(AuthUnauthorized, { status: 401 })
       .addError(ChainUnavailable, { status: 503 }),
   ) {}

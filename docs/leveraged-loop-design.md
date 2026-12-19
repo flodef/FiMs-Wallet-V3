@@ -154,13 +154,13 @@ par wallet, il suffit de substituer la clé custodiale :
 
 ✅ Design ratifié (ownership, calibration, harvest, multisig écarté)
 ✅ Fondation : config produits FSOL/FLiP + lecture positions custodiales + santé/LTV (+ endpoint monitor /fims/leveraged/status, DB-free)
-⬜ Boucle d'inventaire : exécution keeper (shadow pass écrit : lecture→décision→plan testés, 40 tests) — il reste l'exécuteur (operate-instructions + swap + guard + signature)
+✅ Boucle d'inventaire : passe keeper complète lecture→décision→plan→exécution (execute.ts : operate-instructions Jupiter REST + swap /swap/v2 + simulation guard + signature custodiale, steps Kamino via yield-placement), endpoint POST /fims/leveraged/keeper-run — shadow par défaut, FIMS_LEVERAGE_EXECUTE=1 pour activer
 ⬜ Déposit/redeem members : extension produits wrapped + carve tontine au redeem
 ⬜ Keeper deleverage automatique + heartbeat + watchdog externe
 ⬜ Harvest sweep + transparence backing-status
 ⬜ Séparation clé mint / clé positions
 ✅ Vérification on-chain : FSOL = wallet perso admin (SPL legacy), FLiP = vanity FiMsy… (T22) — migration des authorities = étape ops signée par le user, à faire avant le go-live
-⬜ Exécuteur keeper : composition operate-instructions (API REST Jupiter — shapes confirmées par doc officielle) + swap + simulation guard + signature, activation délibérée après shadow mode probant
+✅ Exécuteur keeper : transactions complètes par step pré-construites par les providers (pattern Dashboard éprouvé), chaque tx passant par assertCustodySimulation avant envoi ; ExactIn partout (jamais ExactOut), repay résiduel absorbé par la passe suivante
 ⬜ Ops : ajouter JUPITER_API_KEY aux env Vercel du wallet — la clé dans pass fims/jupiter-api-key semble PÉRIMÉE (403 au 2026-12-20), en regénérer une sur le portal Jupiter ou copier celle du Dashboard
 ⬜ Comptabilité d'attribution : la pool USDG Kamino est PARTAGÉE avec le backing fims-usd — le harvest floor doit soustraire la part fims-usd (tables ledger post-restauration DB)
 ⬜ Tests end-to-end (bloqués par la restauration DB au 1er janvier pour la partie ledger)

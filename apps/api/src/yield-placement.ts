@@ -173,7 +173,7 @@ export async function assertSafeYieldInstructions(
   }
 }
 
-function toInstruction(raw: RawInstruction): Instruction {
+export function toInstruction(raw: RawInstruction): Instruction {
   return {
     accounts: raw.accounts.map((account) => ({
       address: address(account.pubkey),
@@ -190,7 +190,7 @@ function toInstruction(raw: RawInstruction): Instruction {
   }
 }
 
-function asInstructionList(body: unknown): RawInstruction[] {
+export function asInstructionList(body: unknown): RawInstruction[] {
   // Jupiter: { instructions: [...] }. Kamino ktx may return
   // { instructions: [...] } or a bare array.
   if (Array.isArray(body)) return body as RawInstruction[]

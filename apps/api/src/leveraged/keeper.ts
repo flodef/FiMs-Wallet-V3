@@ -7,6 +7,7 @@
 // deliberate step of wiring the executor, not a config flag flip on untested
 // machinery.
 import { ltvAction, ltvBand, ltvTarget, minActionUsd } from './config.js'
+import { type ExecutionReport, executeLeveragePlan, leverageExecutionEnabled } from './execute.js'
 import { decideKeeperAction } from './health.js'
 import { type LeverageExecutionPlan, planBorrow, planRepay } from './plan.js'
 import type { fetchKaminoUsdg, fetchLendPositions, LendPositionSnapshot } from './positions.js'
@@ -20,12 +21,14 @@ export interface PositionPassOutcome {
   product: string
   decision: { kind: string; amountUsd: number; reason: string }
   plan: LeverageExecutionPlan | null
+  execution: ExecutionReport | null
 }
 
 export interface KeeperPassReport {
   outcomes: PositionPassOutcome[]
   acted: number
   skipped: number
+  executionEnabled: boolean
 }
 
 export interface PositionExtras {
@@ -92,7 +95,7 @@ export interface KeeperDeps {
 
 // One full shadow pass: read everything, decide and plan per position. No
 // execution — the report is the deliverable.
-export async function keeperShadowPass(owner: string, deps: KeeperDeps): Promise<KeeperPassReport> {
+export async function keeperPass(owner: string, deps: KeeperDeps): Promise<KeeperPassReport> {
   const [positions, kamino] = await Promise.all([deps.positions(owner), deps.kamino(owner)])
   const stableUsd = kamino.amountUnits
   const totalDebtUsd = positions.reduce((sum, position) => sum + position.debtUsd, 0)
@@ -111,8 +114,31 @@ export async function keeperShadowPass(owner: string, deps: KeeperDeps): Promise
       custodyDebtTokenUnits,
       minimumBorrowUnits,
     })
+
+    // Shadow by default: the plan is computed and reported but nothing is
+    // built or signed. With FIMS_LEVERAGE_EXECUTE=1 the plan executes step by
+    // step — a failure is contained to this position and the pass continues.
+    let execution: ExecutionReport | null = null
+    if (plan && leverageExecutionEnabled()) {
+      try {
+        execution = await executeLeveragePlan(plan, position, owner)
+      } catch (error) {
+        execution = {
+          completed: false,
+          results: [
+            {
+              error: error instanceof Error ? error.message : 'execution failed',
+              signature: null,
+              step: plan.steps[0] ?? { label: 'unknown', type: 'lend-operate' },
+            },
+          ],
+        }
+      }
+    }
+
     outcomes.push({
       decision: { amountUsd: decision.amountUsd, kind: decision.kind, reason: decision.reason },
+      execution,
       plan,
       positionId: position.positionId,
       product: position.product,
@@ -122,6 +148,7 @@ export async function keeperShadowPass(owner: string, deps: KeeperDeps): Promise
 
   return {
     acted: outcomes.filter((outcome) => outcome.plan !== null).length,
+    executionEnabled: leverageExecutionEnabled(),
     outcomes,
     skipped: outcomes.filter((outcome) => outcome.plan === null).length,
   }

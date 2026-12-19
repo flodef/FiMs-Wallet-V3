@@ -70,12 +70,13 @@ export function planRepay(input: RepayPlanInput): LeverageExecutionPlan {
 
   let effectiveRepayUsd = repayUsd
   if (shortfallUnits > 0) {
-    // The withdraw must cover the swap input for an exact-out of the
-    // shortfall. USDG≈USDT≈1USD in normal conditions, so the estimate is the
-    // shortfall value plus the buffer — the executor refines via live quote.
-    // Liquidity check: a partial repay beats no repay in a deleverage, so the
-    // amount clamps down to what the stable leg can actually cover rather
-    // than skipping.
+    // ExactIn only, never ExactOut: the withdraw is sized at the shortfall
+    // value plus buffer and the swap converts ALL of it. Whatever comes out
+    // plus whatever custody already holds bounds the repay — the operate step
+    // clamps to the actual balance at build time, so undershoot degrades into
+    // a smaller repay that the next pass completes. Liquidity check: a
+    // partial repay beats no repay in a deleverage, so the amount clamps down
+    // to what the stable leg can actually cover rather than skipping.
     const coveredUnits = kaminoUsdgUnits / (1 + swapBufferBps / 10_000) / debtPriceUsd
     const effectiveShortfall = Math.min(shortfallUnits, coveredUnits)
     if (!(effectiveShortfall > 0)) {
@@ -93,9 +94,9 @@ export function planRepay(input: RepayPlanInput): LeverageExecutionPlan {
       usdgUnits: withdrawUsd,
     })
     steps.push({
-      label: `swap USDG → exactly ${effectiveShortfall.toFixed(2)} debt units`,
-      swapAmountUnits: effectiveShortfall,
-      swapMode: 'ExactOut',
+      label: 'swap all the withdrawn USDG → debt units (ExactIn — undershoot is fine, the next pass completes)',
+      swapAmountUnits: withdrawUsd,
+      swapMode: 'ExactIn',
       swapPair: 'usdg-usdt',
       type: 'swap',
     })
@@ -103,7 +104,7 @@ export function planRepay(input: RepayPlanInput): LeverageExecutionPlan {
 
   steps.push({
     debtDeltaUsd: -effectiveRepayUsd,
-    label: `repay ${effectiveRepayUsd.toFixed(2)} USD of debt`,
+    label: `repay up to ${effectiveRepayUsd.toFixed(2)} USD of debt (clamped to the actual balance at build)`,
     type: 'lend-operate',
   })
 

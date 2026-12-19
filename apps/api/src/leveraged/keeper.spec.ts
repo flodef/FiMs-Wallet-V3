@@ -1,6 +1,6 @@
 // cspell:ignore unstub
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { type KeeperDeps, keeperShadowPass, planPositionAction } from './keeper.js'
+import { type KeeperDeps, keeperPass, planPositionAction } from './keeper.js'
 import type { LendPositionSnapshot } from './positions.js'
 
 function position(overrides: Partial<LendPositionSnapshot> = {}): LendPositionSnapshot {
@@ -40,7 +40,7 @@ function deps(overrides: Partial<KeeperDeps> = {}): KeeperDeps {
   }
 }
 
-describe('keeperShadowPass', () => {
+describe('keeperPass', () => {
   beforeEach(() => {
     vi.unstubAllEnvs()
   })
@@ -56,7 +56,7 @@ describe('keeperShadowPass', () => {
       const input = deps({ positions: async () => [position({ debtUnits: 6_200, debtUsd: 6_200 })] })
 
       // ACT
-      const result = await keeperShadowPass('owner', input)
+      const result = await keeperPass('owner', input)
 
       // ASSERT
       expect(result.outcomes[0]?.decision.kind).toBe('repay')
@@ -75,7 +75,7 @@ describe('keeperShadowPass', () => {
       const input = deps()
 
       // ACT
-      const result = await keeperShadowPass('owner', input)
+      const result = await keeperPass('owner', input)
 
       // ASSERT
       expect(result.outcomes[0]?.plan).toBeNull()
@@ -89,7 +89,7 @@ describe('keeperShadowPass', () => {
       const input = deps({ positions: async () => [position({ debtUnits: 2_000, debtUsd: 2_000 })] })
 
       // ACT
-      const result = await keeperShadowPass('owner', input)
+      const result = await keeperPass('owner', input)
 
       // ASSERT
       expect(result.outcomes[0]?.decision.kind).toBe('borrow')
@@ -108,7 +108,7 @@ describe('keeperShadowPass', () => {
       const input = deps({ kamino: async () => ({ amountUnits: 8_000, reserve: 'r' }), positions: async () => two })
 
       // ACT
-      const result = await keeperShadowPass('owner', input)
+      const result = await keeperPass('owner', input)
 
       // ASSERT
       expect(result.outcomes).toHaveLength(2)
@@ -121,7 +121,7 @@ describe('keeperShadowPass', () => {
       const input = deps({ positions: async () => [] })
 
       // ACT
-      const result = await keeperShadowPass('owner', input)
+      const result = await keeperPass('owner', input)
 
       // ASSERT
       expect(result.outcomes).toHaveLength(0)
@@ -139,7 +139,7 @@ describe('keeperShadowPass', () => {
       })
 
       // ACT
-      const result = await keeperShadowPass('owner', input)
+      const result = await keeperPass('owner', input)
 
       // ASSERT — minimum falls back to 0, the borrow still plans
       expect(result.outcomes[0]?.decision.kind).toBe('borrow')
