@@ -26,9 +26,10 @@ export interface LendPositionSnapshot {
   supplyUnits: number
   // Collateral value in USD as priced by the indexer.
   collateralUsd: number
-  // Debt in debt-token units (USDT) and its USD value.
+  // Debt in debt-token units (USDT), its USD value, and the unit price.
   debtUnits: number
   debtUsd: number
+  debtPriceUsd: number
   debtMint: string
   debtSymbol: string
   debtDecimals: number
@@ -96,6 +97,7 @@ export async function fetchLendPositions(owner: string): Promise<LendPositionSna
       collateralUsd,
       debtDecimals: Number(borrow.decimals ?? 6),
       debtMint: String(borrow.address ?? ''),
+      debtPriceUsd: Number(borrow.price ?? 1),
       debtSymbol: String(borrow.symbol ?? ''),
       debtUnits,
       debtUsd,

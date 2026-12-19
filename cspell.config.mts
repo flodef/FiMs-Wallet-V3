@@ -59,6 +59,8 @@ const config: CSpellSettings = {
     'refetches',
     'deadbeefdeadbeef',
     'metadataish',
+    'borrowable',
+    'undeployed',
     'IMPORTRANGE',
     'gsheets',
     'DefiLlama',
