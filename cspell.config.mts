@@ -214,6 +214,8 @@ const config: CSpellSettings = {
     'Anótala',
     'pégala',
     'Rejugable',
+    'Reentrancy',
+    'USDGO',
   ],
 }
 
