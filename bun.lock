@@ -897,7 +897,7 @@
     "react": "19.2.5",
     "react-dom": "19.2.5",
     "react-hook-form": "7.75.0",
-    "react-qrcode-logo": "4.1.0",
+    "react-qrcode-logo": "4.2.0",
     "react-router": "7.14.2",
     "recharts": "3.10.1",
     "superjson": "2.2.6",
@@ -3281,7 +3281,7 @@
 
     "react-is": ["react-is@19.3.0", "", {}, "sha512-UpMYezM4v5/18F28aC66AEsjXIgE02kyEMH6yLdgLXu/UTfa1Ntwck/nNLrbqJsEXW7gPb0coNO9FQse9WTovA=="],
 
-    "react-qrcode-logo": ["react-qrcode-logo@4.1.0", "", { "dependencies": { "qrcode-generator": "^2.0.4" }, "peerDependencies": { "react": ">=18.0.0", "react-dom": ">=18.0.0" } }, "sha512-drcieitJFX3u66XpFn+4PxsCzrQo5nAMXsyOtiuTZCJPUQwGwysIlr14MjKbXDhBNz3iOqM8/yV5K1mllt/mTw=="],
+    "react-qrcode-logo": ["react-qrcode-logo@4.2.0", "", { "dependencies": { "qrcode-generator": "^2.0.4" }, "peerDependencies": { "react": ">=18.0.0", "react-dom": ">=18.0.0" } }, "sha512-EtwfWkbVDibnkdeXXNELAd2JMv9TB94HGDItFDpt8seV6I0TZ4V0AUI3Z6zOBTOlOMKPuoQhvb6XiIzk1j6BcQ=="],
 
     "react-redux": ["react-redux@9.3.0", "", { "dependencies": { "@types/use-sync-external-store": "^0.0.6", "use-sync-external-store": "^1.4.0" }, "peerDependencies": { "@types/react": "^18.2.25 || ^19", "react": "^18.0 || ^19", "redux": "^5.0.0" }, "optionalPeers": ["@types/react", "redux"] }, "sha512-KQopgqFo/p/fgmAs5qz6p5RWaNAzq40WAu7fJIXnQpYxFPbJYtsJPWvGeF2rOBaY/kEuV77AVsX8TsQzKm+A/g=="],
 
