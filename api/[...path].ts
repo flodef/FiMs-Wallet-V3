@@ -6,6 +6,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 
 import app from '../apps/api/src/index.js'
+import { maybeRunLazyKeeper } from '../apps/api/src/lazy-keeper.js'
 
 interface VercelRequest extends IncomingMessage {
   body?: unknown
@@ -52,6 +53,12 @@ export default async function handler(req: VercelRequest, res: ServerResponse): 
     res.setHeader(name, value)
   })
   res.end(Buffer.from(await response.arrayBuffer()))
+
+  // Lazy keeper: member activity is what triggers housekeeping — after the
+  // response has flushed, so the client never pays the latency. Awaiting it
+  // here keeps the serverless invocation alive until the pass finishes
+  // (maxDuration 300 in vercel.json covers even a slow chain scan).
+  await maybeRunLazyKeeper(req.method ?? 'GET', url.pathname, response.status)
 }
 
 function headerValue(value: string | string[] | undefined): string | undefined {
