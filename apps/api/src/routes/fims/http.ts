@@ -43,6 +43,7 @@ import {
   handleCreateMeeting,
   handleDeleteMeeting,
   handleMeetings,
+  handleMeetingUploadComplete,
   handleMeetingUploadUrl,
   handleUpdateMeeting,
 } from './handlers/meetings.js'
@@ -77,6 +78,7 @@ export const HttpFimsLive = HttpApiBuilder.group(Api, 'Fims', (handlers) =>
       .handle('updateMeeting', handleUpdateMeeting)
       .handle('deleteMeeting', handleDeleteMeeting)
       .handle('meetingUploadUrl', handleMeetingUploadUrl)
+      .handle('meetingUploadComplete', handleMeetingUploadComplete)
       .handle('users', handleUsers)
       .handle('createUser', handleCreateUser)
       .handle('updateUser', handleUpdateUser)

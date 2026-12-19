@@ -230,6 +230,27 @@ export function useFimsMeetingUploadUrl(account: Account) {
   })
 }
 
+export function useFimsMeetingUploadComplete(account: Account) {
+  const queryClient = useQueryClient()
+  const signedFetch = useFimsSignedFetch(account)
+  return useMutation({
+    mutationFn: ({
+      bytes,
+      file,
+      id,
+      mime,
+      sha256,
+    }: {
+      bytes: number
+      file: string
+      id: number
+      mime: string
+      sha256: string
+    }) => signedFetch<FimsMeeting>('POST', `/meetings/${id}/upload-complete`, { bytes, file, mime, sha256 }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['fims', 'meetings'] }),
+  })
+}
+
 // Signed mutations — the active account's keypair authenticates the request.
 export function useFimsSignedFetch(account: Account) {
   const apiEndpoint = useFimsEndpoint()

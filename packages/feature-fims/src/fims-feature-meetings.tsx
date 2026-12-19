@@ -1,4 +1,6 @@
 // cspell:ignore Réunion
+import { sha256 } from '@noble/hashes/sha2'
+import { bytesToHex } from '@noble/hashes/utils'
 import type { Account } from '@workspace/db/account/account'
 import { useIsAdmin } from '@workspace/db-react/use-is-admin'
 import { useTranslation } from '@workspace/i18n'
@@ -20,6 +22,7 @@ import {
   useFimsMeetingDelete,
   useFimsMeetings,
   useFimsMeetingUpdate,
+  useFimsMeetingUploadComplete,
   useFimsMeetingUploadUrl,
 } from './data-access/use-fims.tsx'
 import type { FimsMeeting } from './fims-api.ts'
@@ -88,16 +91,34 @@ function putFile(uploadUrl: string, file: File, onProgress: (ratio: number) => v
   })
 }
 
+// Incremental sha256 — a voice-compressed hour of audio is ~20 MB but the cap
+// is 300 MB, too much for a one-shot crypto.subtle digest. Streamed in chunks.
+async function hashFileSha256(file: File): Promise<string> {
+  const hash = sha256.create()
+  const reader = file.stream().getReader()
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) break
+    hash.update(value)
+  }
+  return bytesToHex(hash.digest())
+}
+
 function useMeetingAudioUpload(account: Account) {
   const apiEndpoint = useFimsEndpoint()
   const uploadUrl = useFimsMeetingUploadUrl(account)
+  const uploadComplete = useFimsMeetingUploadComplete(account)
   const update = useFimsMeetingUpdate(account)
   return async (meetingId: number, file: File, onProgress: (ratio: number) => void) => {
     const mime = audioMimeForFile(file)
     if (!mime) throw new Error('unsupported audio type')
     const signed = await uploadUrl.mutateAsync({ bytes: file.size, id: meetingId, mime })
+    // The signed URL is absolute (Supabase): the bytes never transit through
+    // the API — serverless functions could not stream them anyway.
     const absolute = new URL(signed.uploadUrl, new URL(apiEndpoint).origin).toString()
+    const digest = await hashFileSha256(file)
     await putFile(absolute, file, onProgress)
+    await uploadComplete.mutateAsync({ bytes: file.size, file: signed.file, id: meetingId, mime, sha256: digest })
     const durationSec = await readAudioDuration(file)
     if (durationSec != null) await update.mutateAsync({ durationSec, id: meetingId })
   }

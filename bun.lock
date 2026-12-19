@@ -352,6 +352,7 @@
       "version": "0.0.0",
       "dependencies": {
         "@heliuslabs/spr": "catalog:",
+        "@noble/hashes": "catalog:",
         "@solana-program/stake": "catalog:",
         "@solana-program/token": "catalog:",
         "@solana-program/token-2022": "catalog:",

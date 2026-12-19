@@ -1,10 +1,13 @@
 // cspell:ignore nothex
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
+  generateMeetingFileKey,
   isValidMeetingFile,
   mediaConfig,
   meetingAudioExtension,
+  meetingFileKeyOwner,
   parseByteRange,
+  serveMeetingMediaRedirect,
   signedMediaGetPath,
   signMediaGet,
   signMediaPut,
@@ -141,6 +144,130 @@ describe('parseByteRange', () => {
       expect(parseByteRange('bytes=100-', 100)).toBeNull()
       expect(parseByteRange('bytes=-0', 100)).toBeNull()
       expect(parseByteRange('bytes=0-1,4-5', 100)).toBeNull()
+    })
+  })
+})
+
+describe('supabase backend', () => {
+  const envBackup: Record<string, string | undefined> = {}
+
+  beforeEach(() => {
+    for (const key of ['FIMS_MEDIA_SECRET', 'SUPABASE_URL', 'SUPABASE_SERVICE_ROLE_KEY', 'FIMS_MEDIA_DIR']) {
+      envBackup[key] = process.env[key]
+    }
+    process.env['FIMS_MEDIA_SECRET'] = secret
+    process.env['SUPABASE_URL'] = 'https://project.supabase.co/'
+    process.env['SUPABASE_SERVICE_ROLE_KEY'] = 'service-key'
+    delete process.env['FIMS_MEDIA_DIR']
+  })
+
+  afterEach(() => {
+    for (const [key, value] of Object.entries(envBackup)) {
+      if (value === undefined) delete process.env[key]
+      else process.env[key] = value
+    }
+    vi.unstubAllGlobals()
+    vi.restoreAllMocks()
+  })
+
+  describe('expected behavior', () => {
+    it('should build a supabase-only media config and normalize the url', () => {
+      // ARRANGE
+      expect.assertions(2)
+
+      // ACT
+      const result = mediaConfig()
+
+      // ASSERT
+      expect(result).toEqual({
+        dir: undefined,
+        secret,
+        supabase: { bucket: 'fims-meetings', key: 'service-key', url: 'https://project.supabase.co' },
+      })
+      expect(
+        mediaConfig({ FIMS_MEDIA_SECRET: secret, SUPABASE_SERVICE_ROLE_KEY: 'k', SUPABASE_URL: 'https://x.co' })?.dir,
+      ).toBeUndefined()
+    })
+
+    it('should generate file keys that roundtrip their meeting id', () => {
+      // ARRANGE
+      expect.assertions(4)
+
+      // ACT
+      const result = generateMeetingFileKey(42, '.m4a')
+
+      // ASSERT
+      expect(result).toMatch(/^meeting-42-[0-9a-f]{16}\.m4a$/)
+      expect(isValidMeetingFile(result)).toBe(true)
+      expect(meetingFileKeyOwner(result)).toBe(42)
+      expect(generateMeetingFileKey(42, '.m4a')).not.toBe(result)
+    })
+
+    it('should redirect a valid signed get to the supabase signed url', async () => {
+      // ARRANGE
+      expect.assertions(2)
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async () => ({
+          json: async () => ({ signedURL: '/object/sign/fims-meetings/meeting-1-0123456789abcdef.ogg?token=abc' }),
+          ok: true,
+        })),
+      )
+      const exp = Date.now() + 60_000
+      const file = 'meeting-1-0123456789abcdef.ogg'
+      const sig = signMediaGet(secret, file, exp)
+
+      // ACT
+      const result = await serveMeetingMediaRedirect(file, exp, sig)
+
+      // ASSERT
+      expect(result.status).toBe(302)
+      expect(result).toMatchObject({
+        location:
+          'https://project.supabase.co/storage/v1/object/sign/fims-meetings/meeting-1-0123456789abcdef.ogg?token=abc',
+      })
+    })
+  })
+
+  describe('unexpected behavior', () => {
+    beforeEach(() => {
+      vi.spyOn(console, 'log').mockImplementation(() => {})
+    })
+
+    it('should reject unsigned malformed and missing media requests', async () => {
+      // ARRANGE
+      expect.assertions(4)
+      const file = 'meeting-1-0123456789abcdef.ogg'
+      const exp = Date.now() + 60_000
+
+      // ACT
+      const result = await serveMeetingMediaRedirect(file, exp, 'bad-signature')
+      const result1 = await serveMeetingMediaRedirect('../etc/passwd', exp, 'x'.repeat(64))
+      const result2 = meetingFileKeyOwner('not-a-key')
+
+      // ASSERT
+      expect(result).toEqual({ error: 'invalid media signature', status: 403 })
+      expect(result1.status).toBe(404)
+      expect(result2).toBeNull()
+      expect(meetingFileKeyOwner('meeting-0-0123456789abcdef.ogg')).toBeNull()
+    })
+
+    it('should answer 404 when the object does not exist in storage', async () => {
+      // ARRANGE
+      expect.assertions(1)
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async () => ({ ok: false })),
+      )
+      const exp = Date.now() + 60_000
+      const file = 'meeting-1-0123456789abcdef.ogg'
+      const sig = signMediaGet(secret, file, exp)
+
+      // ACT
+      const result = await serveMeetingMediaRedirect(file, exp, sig)
+
+      // ASSERT
+      expect(result).toEqual({ error: 'not found', status: 404 })
     })
   })
 })

@@ -27,6 +27,7 @@ import {
   LinkUserAddressBody,
   MediaUnavailable,
   Meeting,
+  MeetingUploadCompleteBody,
   MeetingUploadUrl,
   MeetingUploadUrlBody,
   MemberCirculation,
@@ -231,6 +232,20 @@ export class FimsApi extends HttpApiGroup.make('Fims')
       .setPath(Schema.Struct({ id: Schema.NumberFromString }))
       .setPayload(MeetingUploadUrlBody)
       .addSuccess(MeetingUploadUrl)
+      .addError(AuthForbidden, { status: 403 })
+      .addError(AuthUnauthorized, { status: 401 })
+      .addError(BadRequest, { status: 400 })
+      .addError(NotFound, { status: 404 })
+      .addError(MediaUnavailable, { status: 503 })
+      .addError(DatabaseError, { status: 500 })
+      .addError(DatabaseNotConfigured, { status: 503 }),
+  )
+  .add(
+    HttpApiEndpoint.post('meetingUploadComplete', '/fims/meetings/:id/upload-complete')
+      .annotate(OpenApi.Summary, 'Confirm a direct meeting-audio upload once the bytes landed (admin)')
+      .setPath(Schema.Struct({ id: Schema.NumberFromString }))
+      .setPayload(MeetingUploadCompleteBody)
+      .addSuccess(Meeting)
       .addError(AuthForbidden, { status: 403 })
       .addError(AuthUnauthorized, { status: 401 })
       .addError(BadRequest, { status: 400 })

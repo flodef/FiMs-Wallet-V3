@@ -5,15 +5,19 @@ import { meetings, users } from '../../../db/schema.js'
 import { withDb } from '../../../db/service.js'
 import {
   deleteMeetingAudioFile,
+  generateMeetingFileKey,
   MEDIA_MAX_BYTES,
   MEDIA_UPLOAD_MAX_AGE_MS,
   mediaConfig,
   meetingAudioExtension,
+  meetingFileKeyOwner,
+  recordMeetingAudio,
   signedMediaGetPath,
-  signedMediaPutPath,
+  supabaseCreateUploadUrl,
+  supabaseObjectSize,
 } from '../../../media.js'
 import { AuthForbidden, isAdminAddress, requireAdmin, verifyWalletRequest } from '../../../services/auth/service.js'
-import type { CreateMeetingBody, MeetingUploadUrlBody, UpdateMeetingBody } from '../api.js'
+import type { CreateMeetingBody, MeetingUploadCompleteBody, MeetingUploadUrlBody, UpdateMeetingBody } from '../api.js'
 import { BadRequest, MediaUnavailable } from '../api.js'
 import { addressLinkedToUser, auditAdmin, insertFailed, notFound } from '../helpers.js'
 
@@ -142,7 +146,64 @@ export const handleMeetingUploadUrl = ({
       db.select({ id: meetings.id }).from(meetings).where(eq(meetings.id, path.id)).orderBy(asc(meetings.id)),
     )
     if (!rows[0]) return yield* Effect.fail(notFound(`meeting ${path.id}`))
+    if (!config.supabase) return yield* Effect.fail(new MediaUnavailable({ reason: 'media storage not configured' }))
+    const supabase = config.supabase
+    const file = generateMeetingFileKey(path.id, ext)
+    const uploadUrl = yield* Effect.tryPromise({
+      catch: () => new MediaUnavailable({ reason: 'media storage unreachable' }),
+      try: () => supabaseCreateUploadUrl(supabase, file),
+    })
+    if (!uploadUrl) return yield* Effect.fail(new MediaUnavailable({ reason: 'could not create the upload url' }))
     const expiresAt = Date.now() + MEDIA_UPLOAD_MAX_AGE_MS
     yield* auditAdmin(signer, 'meeting_upload_url', String(path.id), { bytes: payload.bytes, mime: payload.mime })
-    return { expiresAt, uploadUrl: signedMediaPutPath(config.secret, path.id, payload.mime, expiresAt) }
+    return { expiresAt, file, uploadUrl }
+  })
+
+// The bytes are already in the bucket when this lands — the server stats the
+// object (existence + exact size) before pointing the meeting row at it, so a
+// partial or abandoned upload never produces a broken audio entry. The key
+// must embed THIS meeting's id: one meeting's upload cannot be confirmed onto
+// another row.
+export const handleMeetingUploadComplete = ({
+  path,
+  payload,
+}: {
+  path: { id: number }
+  payload: Schema.Schema.Type<typeof MeetingUploadCompleteBody>
+}) =>
+  Effect.gen(function* () {
+    const request = yield* HttpServerRequest.HttpServerRequest
+    const signer = yield* verifyWalletRequest(request)
+    yield* requireAdmin(signer)
+    const config = mediaConfig()
+    if (!config?.supabase) return yield* Effect.fail(new MediaUnavailable({ reason: 'media storage not configured' }))
+    const supabase = config.supabase
+    if (meetingFileKeyOwner(payload.file) !== path.id) {
+      return yield* Effect.fail(new BadRequest({ reason: 'file key does not belong to this meeting' }))
+    }
+    if (meetingAudioExtension(payload.mime) !== `.${payload.file.split('.').pop()}`) {
+      return yield* Effect.fail(new BadRequest({ reason: 'mime type does not match the file extension' }))
+    }
+    const size = yield* Effect.tryPromise({
+      catch: () => new MediaUnavailable({ reason: 'media storage unreachable' }),
+      try: () => supabaseObjectSize(supabase, payload.file),
+    })
+    if (size == null) return yield* Effect.fail(notFound('uploaded object'))
+    if (size !== payload.bytes) {
+      return yield* Effect.fail(new BadRequest({ reason: 'uploaded size does not match the declared bytes' }))
+    }
+    const recorded = yield* withDb((db) =>
+      recordMeetingAudio(db, path.id, {
+        bytes: payload.bytes,
+        file: payload.file,
+        mime: payload.mime,
+        sha256: payload.sha256,
+      }),
+    )
+    if (!recorded) return yield* Effect.fail(notFound(`meeting ${path.id}`))
+    yield* auditAdmin(signer, 'meeting_upload_complete', String(path.id), { bytes: payload.bytes, file: payload.file })
+    const rows = yield* withDb((db) => db.select().from(meetings).where(eq(meetings.id, path.id)))
+    const updated = rows[0]
+    if (!updated) return yield* Effect.fail(notFound(`meeting ${path.id}`))
+    return toMeeting(updated)
   })

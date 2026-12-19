@@ -7,6 +7,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 
 import app from '../apps/api/src/index.js'
 import { maybeRunLazyKeeper } from '../apps/api/src/lazy-keeper.js'
+import { serveMeetingMediaRedirect } from '../apps/api/src/media.js'
 
 interface VercelRequest extends IncomingMessage {
   body?: unknown
@@ -34,6 +35,28 @@ export default async function handler(req: VercelRequest, res: ServerResponse): 
   const path = url.searchParams.get('...path') ?? ''
   url.searchParams.delete('...path')
   url.pathname = `/${path}`
+
+  // Meeting audio never enters the Effect API: bytes must not transit through
+  // the function (they are direct Supabase signed-URL flows), so the HMAC
+  // verification and the redirect live here, next to the lazy keeper.
+  if (url.pathname.startsWith('/media/meetings/') && (req.method === 'GET' || req.method === 'HEAD')) {
+    const file = decodeURIComponent(url.pathname.slice('/media/meetings/'.length))
+    const result = await serveMeetingMediaRedirect(
+      file,
+      Number(url.searchParams.get('exp')),
+      url.searchParams.get('sig') ?? '',
+    )
+    res.statusCode = result.status
+    if (result.status === 302) {
+      res.setHeader('location', result.location)
+      res.setHeader('cache-control', 'private, no-store')
+    } else {
+      res.setHeader('content-type', 'application/json; charset=utf-8')
+    }
+    res.end(result.status === 302 ? undefined : JSON.stringify({ error: result.error }))
+    await maybeRunLazyKeeper(req.method, url.pathname, result.status)
+    return
+  }
 
   const headers = new Headers()
   for (const [name, value] of Object.entries(req.headers)) {

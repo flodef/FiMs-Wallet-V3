@@ -207,8 +207,20 @@ export const MeetingUploadUrlBody = Schema.Struct({
 
 export class MeetingUploadUrl extends Schema.Class<MeetingUploadUrl>('MeetingUploadUrl')({
   expiresAt: Schema.Number,
+  file: Schema.String,
   uploadUrl: Schema.String,
 }) {}
+
+// After the bytes land direct-to-Supabase the client confirms the upload:
+// the server stats the object (size must match) before pointing the meeting
+// row at it. sha256 is client-computed — a display/integrity hint, not a
+// security boundary (the uploader is an authenticated admin either way).
+export const MeetingUploadCompleteBody = Schema.Struct({
+  bytes: Schema.Number.pipe(Schema.positive()),
+  file: Schema.String,
+  mime: Schema.String,
+  sha256: Schema.String.pipe(Schema.pattern(/^[0-9a-f]{64}$/)),
+})
 
 // Strategy delegate (keeper) payloads — the cron-driven automation that turns
 // member_deposit records into issued shares + placed collateral. Gated by a

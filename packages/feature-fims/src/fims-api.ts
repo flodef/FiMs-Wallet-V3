@@ -66,6 +66,7 @@ export interface FimsMeeting {
 
 export interface FimsMeetingUploadUrl {
   expiresAt: number
+  file: string
   uploadUrl: string
 }
 

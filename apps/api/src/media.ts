@@ -1,4 +1,4 @@
-import { createHmac, timingSafeEqual } from 'node:crypto'
+import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
 import { unlink } from 'node:fs/promises'
 import { join } from 'node:path'
 import { neon } from '@neondatabase/serverless'
@@ -26,16 +26,32 @@ export const MEDIA_MIME_EXTENSIONS: Record<string, string> = {
 
 const MEETING_FILE_RE = /^meeting-[1-9][0-9]*-[0-9a-f]{16}\.(ogg|mp3|m4a|wav|webm)$/
 
-export interface MediaConfig {
-  dir: string
-  secret: string
+export interface SupabaseMediaConfig {
+  bucket: string
+  key: string
+  url: string
 }
 
+export interface MediaConfig {
+  secret: string
+  dir?: string | undefined
+  supabase?: SupabaseMediaConfig | undefined
+}
+
+// Storage backends: the legacy host volume (FIMS_MEDIA_DIR, Railway interlude)
+// and Supabase object storage (the serverless one — function memory and the
+// catch-all body buffering make byte proxying impossible, so every byte flows
+// directly between the client and Supabase through signed URLs). Either one
+// suffices; both may be absent, in which case media is unavailable.
 export function mediaConfig(env: Record<string, string | undefined> = process.env): MediaConfig | null {
-  const dir = env['FIMS_MEDIA_DIR']?.trim()
   const secret = env['FIMS_MEDIA_SECRET']
-  if (!dir || !secret || secret.length < MEDIA_SECRET_MIN_LENGTH) return null
-  return { dir, secret }
+  if (!secret || secret.length < MEDIA_SECRET_MIN_LENGTH) return null
+  const dir = env['FIMS_MEDIA_DIR']?.trim() || undefined
+  const url = env['SUPABASE_URL']?.trim().replace(/\/+$/, '')
+  const key = env['SUPABASE_SERVICE_ROLE_KEY']?.trim()
+  const supabase = url && key ? { bucket: env['FIMS_MEDIA_BUCKET']?.trim() || 'fims-meetings', key, url } : undefined
+  if (!dir && !supabase) return null
+  return { dir, secret, supabase }
 }
 
 export function meetingAudioExtension(mime: string): string | null {
@@ -44,6 +60,18 @@ export function meetingAudioExtension(mime: string): string | null {
 
 export function isValidMeetingFile(file: string): boolean {
   return MEETING_FILE_RE.test(file)
+}
+
+// Server-generated object key — never client-controlled. The embedded meeting
+// id lets upload-completion verify the object belongs to the row it claims.
+export function generateMeetingFileKey(meetingId: number, ext: string): string {
+  return `meeting-${meetingId}-${randomBytes(8).toString('hex')}${ext}`
+}
+
+/** The meeting id embedded in a valid key, or null when malformed. */
+export function meetingFileKeyOwner(file: string): number | null {
+  if (!isValidMeetingFile(file)) return null
+  return Number(file.slice('meeting-'.length, file.indexOf('-', 'meeting-'.length)))
 }
 
 function hmac(secret: string, payload: string): string {
@@ -167,15 +195,117 @@ export async function recordMeetingAudio(
     .returning({ id: meetings.id })
   if (!rows[0]) return false
   const previous = existing[0].audioFile
-  const config = mediaConfig()
-  if (previous && previous !== audio.file && config && isValidMeetingFile(previous)) {
-    await unlink(join(config.dir, previous)).catch(() => {})
-  }
+  if (previous && previous !== audio.file) await deleteMeetingAudioFile(previous)
   return true
 }
 
 export async function deleteMeetingAudioFile(file: string | null | undefined): Promise<void> {
   const config = mediaConfig()
   if (!file || !config || !isValidMeetingFile(file)) return
-  await unlink(join(config.dir, file)).catch(() => {})
+  if (config.supabase) await supabaseRemoveObject(config.supabase, file).catch(() => {})
+  if (config.dir) await unlink(join(config.dir, file)).catch(() => {})
+}
+
+// --- Supabase object storage primitives (REST, no SDK dependency) ----------
+// Every shape was verified live against the storage API: signed download
+// creation fails with 404 when the object is missing, the upload URL accepts
+// a raw PUT body, and a HEAD on a signed download URL reports the exact size.
+
+const SUPABASE_FETCH_TIMEOUT_MS = 10_000
+
+function supabaseHeaders(config: SupabaseMediaConfig): Record<string, string> {
+  return { apikey: config.key, authorization: `Bearer ${config.key}` }
+}
+
+/** Absolute signed download URL for `objectKey`, or null when the object is
+ *  missing or the storage API fails. */
+export async function supabaseSignDownload(
+  config: SupabaseMediaConfig,
+  objectKey: string,
+  expiresInSec: number,
+): Promise<string | null> {
+  try {
+    const res = await fetch(`${config.url}/storage/v1/object/sign/${config.bucket}/${encodeURIComponent(objectKey)}`, {
+      body: JSON.stringify({ expiresIn: expiresInSec }),
+      headers: { ...supabaseHeaders(config), 'content-type': 'application/json' },
+      method: 'POST',
+      signal: AbortSignal.timeout(SUPABASE_FETCH_TIMEOUT_MS),
+    })
+    if (!res.ok) return null
+    const body = (await res.json()) as { signedURL?: string }
+    return body.signedURL ? `${config.url}/storage/v1${body.signedURL}` : null
+  } catch {
+    return null
+  }
+}
+
+/** Absolute signed upload URL for a NEW object — the client PUTs the raw
+ *  bytes straight to Supabase, they never transit through the function. */
+export async function supabaseCreateUploadUrl(config: SupabaseMediaConfig, objectKey: string): Promise<string | null> {
+  try {
+    const res = await fetch(
+      `${config.url}/storage/v1/object/upload/sign/${config.bucket}/${encodeURIComponent(objectKey)}`,
+      {
+        body: '{}',
+        headers: { ...supabaseHeaders(config), 'content-type': 'application/json' },
+        method: 'POST',
+        signal: AbortSignal.timeout(SUPABASE_FETCH_TIMEOUT_MS),
+      },
+    )
+    if (!res.ok) return null
+    const body = (await res.json()) as { url?: string }
+    return body.url ? `${config.url}/storage/v1${body.url}` : null
+  } catch {
+    return null
+  }
+}
+
+/** Exact byte size of an object, or null when missing/unreachable. Signing
+ *  already proves existence (404 otherwise); the HEAD pins the size. */
+export async function supabaseObjectSize(config: SupabaseMediaConfig, objectKey: string): Promise<number | null> {
+  const signed = await supabaseSignDownload(config, objectKey, 60)
+  if (!signed) return null
+  try {
+    const res = await fetch(signed, { method: 'HEAD', signal: AbortSignal.timeout(SUPABASE_FETCH_TIMEOUT_MS) })
+    if (!res.ok) return null
+    const size = Number(res.headers.get('content-length'))
+    return Number.isSafeInteger(size) && size >= 0 ? size : null
+  } catch {
+    return null
+  }
+}
+
+export async function supabaseRemoveObject(config: SupabaseMediaConfig, objectKey: string): Promise<void> {
+  await fetch(`${config.url}/storage/v1/object/${config.bucket}/${encodeURIComponent(objectKey)}`, {
+    headers: supabaseHeaders(config),
+    method: 'DELETE',
+    signal: AbortSignal.timeout(SUPABASE_FETCH_TIMEOUT_MS),
+  }).catch(() => {})
+}
+
+// --- Serverless serving ------------------------------------------------------
+// The browser only ever sees same-origin HMAC URLs; this endpoint verifies
+// the capability and answers a redirect to a short-lived signed Supabase URL.
+// Bytes flow Supabase → client directly: function memory stays flat, native
+// range support (audio seeking) comes for free. The signed URL outlives the
+// HMAC one slightly so a page loaded near expiry still plays.
+
+export const MEDIA_DOWNLOAD_SIGN_TTL_SEC = 6 * 3600
+
+export type MediaServeResult = { status: 302; location: string } | { status: 400 | 403 | 404 | 503; error: string }
+
+export async function serveMeetingMediaRedirect(
+  file: string,
+  exp: number,
+  sig: string,
+  now = Date.now(),
+): Promise<MediaServeResult> {
+  const config = mediaConfig()
+  if (!config) return { error: 'media storage not configured', status: 503 }
+  if (!isValidMeetingFile(file)) return { error: 'not found', status: 404 }
+  if (!verifyMediaGet(config.secret, file, exp, sig, now)) return { error: 'invalid media signature', status: 403 }
+  if (!config.supabase) return { error: 'media storage not configured', status: 503 }
+  const location = await supabaseSignDownload(config.supabase, file, MEDIA_DOWNLOAD_SIGN_TTL_SEC)
+  if (!location) return { error: 'not found', status: 404 }
+  return { location, status: 302 }
 }

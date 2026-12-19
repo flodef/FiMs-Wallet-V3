@@ -196,14 +196,14 @@ function mediaUnavailable(res: ServerResponse): boolean {
 
 function meetingMediaPath(file: string): string | null {
   const config = mediaConfig()
-  if (!config || !isValidMeetingFile(file)) return null
+  if (!config?.dir || !isValidMeetingFile(file)) return null
   return join(config.dir, file)
 }
 
 async function serveMeetingMedia(req: IncomingMessage, res: ServerResponse, pathname: string) {
   if (mediaUnavailable(res)) return
   const config = mediaConfig()
-  if (!config) return
+  if (!config?.dir) return
   const file = decodeURIComponent(pathname.slice('/media/meetings/'.length))
   if (!isValidMeetingFile(file)) return jsonResponse(res, 404, { error: 'not found' })
   const url = new URL(req.url ?? '/', 'http://localhost')
@@ -254,6 +254,7 @@ async function receiveMeetingUpload(req: IncomingMessage, res: ServerResponse, m
   if (mediaUnavailable(res)) return
   const config = mediaConfig()
   if (!config) return
+  if (!config.dir) return jsonResponse(res, 503, { error: 'media storage not configured' })
   if (!Number.isSafeInteger(meetingId) || meetingId < 1) return jsonResponse(res, 404, { error: 'not found' })
   const url = new URL(req.url ?? '/', 'http://localhost')
   const mime = url.searchParams.get('mime') ?? ''
