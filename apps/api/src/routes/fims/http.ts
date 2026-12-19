@@ -22,6 +22,7 @@ import { handleConvertPosition } from './handlers/convert.js'
 import {
   handleCustodialBackingStatus,
   handleCustodialSweep,
+  handleLeveragedStatus,
   handleStrategyDelegateRun,
   handleStrategyStatus,
 } from './handlers/cron.js'
@@ -120,6 +121,7 @@ export const HttpFimsLive = HttpApiBuilder.group(Api, 'Fims', (handlers) =>
       .handle('strategyStatus', handleStrategyStatus)
       .handle('strategyDelegateRun', handleStrategyDelegateRun)
       .handle('custodialBackingStatus', handleCustodialBackingStatus)
+      .handle('leveragedStatus', handleLeveragedStatus)
       .handle('custodialSweep', handleCustodialSweep),
   ),
 ).pipe(Layer.provide([DatabaseService.Default]))

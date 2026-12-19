@@ -270,6 +270,38 @@ export class CustodialBackingStatus extends Schema.Class<CustodialBackingStatus>
   products: Schema.Array(CustodialBackingRow),
 }) {}
 
+export class LeveragedPositionRow extends Schema.Class<LeveragedPositionRow>('LeveragedPositionRow')({
+  collateralUsd: Schema.Number,
+  debtUsd: Schema.Number,
+  decision: Schema.Struct({ amountUsd: Schema.Number, kind: Schema.String, reason: Schema.String }),
+  liquidationHeadroom: Schema.Number,
+  liquidationThreshold: Schema.Number,
+  ltv: Schema.Number,
+  positionId: Schema.Number,
+  product: Schema.String,
+  vaultId: Schema.Number,
+}) {}
+
+export class LeveragedBackingReport extends Schema.Class<LeveragedBackingReport>('LeveragedBackingReport')({
+  backingUsd: Schema.Number,
+  checkEnabled: Schema.Boolean,
+  collateralUsd: Schema.Number,
+  debtUsd: Schema.Number,
+  gap: Schema.Boolean,
+  healthy: Schema.Boolean,
+  ratio: Schema.Number,
+  stableDepositsUsd: Schema.Number,
+  supplyUsd: Schema.Number,
+}) {}
+
+export class LeveragedStatusReport extends Schema.Class<LeveragedStatusReport>('LeveragedStatusReport')({
+  backing: LeveragedBackingReport,
+  harvestableUsd: Schema.Number,
+  healthy: Schema.Boolean,
+  issues: Schema.Array(Schema.String),
+  positions: Schema.Array(LeveragedPositionRow),
+}) {}
+
 // On-chain tx reader payloads — the API proxies Helius (the key stays
 // server-side) and returns this normalized shape so the UI is decoupled from
 // the upstream schema.

@@ -24,6 +24,7 @@ import {
   DelegateRunReport,
   FimsConfig,
   HistoricPoint,
+  LeveragedStatusReport,
   LinkUserAddressBody,
   MediaUnavailable,
   Meeting,
@@ -626,4 +627,14 @@ export class FimsApi extends HttpApiGroup.make('Fims')
       .addError(AuthUnauthorized, { status: 401 })
       .addError(ChainUnavailable, { status: 503 })
       .addError(DatabaseNotConfigured, { status: 503 }),
+  )
+  .add(
+    // Leveraged-loop monitor: positions health + backing invariant, read-only
+    // and DB-free by design — the 5-minute watchdog never wakes Neon. 503 on
+    // unhealthy so the cron-job.org failure alert fires.
+    HttpApiEndpoint.get('leveragedStatus', '/fims/leveraged/status')
+      .annotate(OpenApi.Summary, 'Leveraged-loop positions health and backing invariant')
+      .addSuccess(LeveragedStatusReport)
+      .addError(AuthUnauthorized, { status: 401 })
+      .addError(ChainUnavailable, { status: 503 }),
   ) {}

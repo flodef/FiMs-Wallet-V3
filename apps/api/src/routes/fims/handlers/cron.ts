@@ -1,8 +1,9 @@
 import { HttpServerRequest } from '@effect/platform'
 import { Effect } from 'effect'
-import { custodialBackingStatus, custodialSweep } from '../../../custodial.js'
+import { custodialAddress, custodialBackingStatus, custodialSweep } from '../../../custodial.js'
 import { tokens } from '../../../db/schema.js'
 import { DatabaseError, DatabaseService } from '../../../db/service.js'
+import { leveragedStatus } from '../../../leveraged/status.js'
 import { syncUserHistoric } from '../../../member-stats.js'
 import { syncPrices } from '../../../price-sync.js'
 import { AuthUnauthorized } from '../../../services/auth/service.js'
@@ -146,4 +147,29 @@ export const handleCustodialSweep = () =>
       signature: row.signature,
       swept: row.swept.toString(),
     }))
+  })
+
+// Leveraged-loop monitor — DB-free on purpose: positions/indexer/chain reads
+// only, so the 5-minute cron-job.org watchdog never wakes Neon. 503 when
+// unhealthy so the job's failure alert fires.
+export const handleLeveragedStatus = () =>
+  Effect.gen(function* () {
+    const request = yield* HttpServerRequest.HttpServerRequest
+    if (!cronAuthorized(request.headers['x-strategy-secret'] ?? null)) {
+      return yield* Effect.fail(new AuthUnauthorized({ reason: 'invalid x-strategy-secret' }))
+    }
+    const report = yield* Effect.tryPromise({
+      catch: (cause) =>
+        new ChainUnavailable({ reason: cause instanceof Error ? cause.message : 'leveraged status failed' }),
+      try: async () => {
+        const owner = await custodialAddress()
+        return await leveragedStatus(owner)
+      },
+    })
+    if (!report.healthy) {
+      return yield* Effect.fail(
+        new ChainUnavailable({ reason: `leveraged loop unhealthy: ${report.issues.join('; ')}` }),
+      )
+    }
+    return report
   })
