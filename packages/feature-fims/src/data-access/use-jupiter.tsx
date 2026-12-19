@@ -108,7 +108,7 @@ function useSignAndSendTransaction({ account, network }: { account: Account; net
       for (const ms of [4_000, 12_000, 30_000]) setTimeout(invalidate, ms)
       return getSignatureFromTransaction(signed)
     },
-    [account, accountSecretKey, client, queryClient],
+    [account, accountSecretKey, client, network, queryClient],
   )
 }
 
