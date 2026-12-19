@@ -68,27 +68,46 @@ export async function runHousekeepingTasks(db: Db, log: (msg: string) => void = 
 // pass per interval no matter how busy the session is.
 let lastPassStartedAt = 0
 let running: Promise<void> | null = null
+let rerunAfterCurrent = false
 
 export function resetLazyKeeperForTests(): void {
   lastPassStartedAt = 0
   running = null
+  rerunAfterCurrent = false
 }
 
-/** Fire one housekeeping pass if none ran recently on this instance. Returns
- *  null when throttled or already running — the caller treats both as a no-op. */
-export async function runLazyKeeperPass(db: Db, now = Date.now()): Promise<'throttled' | 'running' | 'done'> {
-  if (running) return 'running'
-  if (now - lastPassStartedAt < LAZY_KEEPER_INTERVAL_MS) return 'throttled'
+/** Fire one housekeeping pass. Reads are throttled to one pass per interval —
+ * browsing members must not spam chain scans — but OPERATIONS bypass the
+ * throttle: after writing, a member needs the settled state on their very
+ * next read, and once the Neon compute is awake the marginal queries are
+ * free (the quota killer was the 24/7 fixed cadence, never activity-driven
+ * work). An operation landing mid-pass queues exactly one rerun, so a burst
+ * of operations settles everything without overlapping executions. */
+export async function runLazyKeeperPass(
+  db: Db,
+  now = Date.now(),
+  operation = false,
+): Promise<'throttled' | 'running' | 'done'> {
+  if (running) {
+    if (!operation) return 'running'
+    rerunAfterCurrent = true
+    await running
+    return 'done'
+  }
+  if (!operation && now - lastPassStartedAt < LAZY_KEEPER_INTERVAL_MS) return 'throttled'
   lastPassStartedAt = now
   running = (async () => {
     try {
-      // runStrategyPass first like the cron pass: pre-program it is a cheap
-      // skip, post-program it is the issuance/placement members wait on. Its
-      // own errors must not starve housekeeping (and vice versa).
-      await runStrategyPass(db).catch((error) =>
-        console.warn(`lazy keeper: strategy pass failed — ${error instanceof Error ? error.message : String(error)}`),
-      )
-      await runHousekeepingTasks(db)
+      do {
+        rerunAfterCurrent = false
+        // runStrategyPass first like the cron pass: pre-program it is a cheap
+        // skip, post-program it is the issuance/placement members wait on. Its
+        // own errors must not starve housekeeping (and vice versa).
+        await runStrategyPass(db).catch((error) =>
+          console.warn(`lazy keeper: strategy pass failed — ${error instanceof Error ? error.message : String(error)}`),
+        )
+        await runHousekeepingTasks(db)
+      } while (rerunAfterCurrent)
     } finally {
       running = null
     }
@@ -104,7 +123,7 @@ export async function maybeRunLazyKeeper(method: string, pathname: string, statu
   const url = process.env['DATABASE_URL']
   if (!url) return
   const db = drizzle(neon(url), { schema }) as Db
-  await runLazyKeeperPass(db).catch((error) =>
+  await runLazyKeeperPass(db, Date.now(), method === 'POST').catch((error) =>
     console.warn(`lazy keeper: pass failed — ${error instanceof Error ? error.message : String(error)}`),
   )
 }

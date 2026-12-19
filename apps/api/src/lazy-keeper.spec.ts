@@ -118,6 +118,50 @@ describe('runLazyKeeperPass', () => {
       expect(result1).toBe('throttled')
       expect(result2).toBe('done')
     })
+
+    it('should let operations bypass the throttle interval', async () => {
+      // ARRANGE
+      expect.assertions(4)
+      const start = Date.now()
+
+      // ACT
+      const result = await runLazyKeeperPass(db, start, false)
+      const result1 = await runLazyKeeperPass(db, start + 1000, false)
+      const result2 = await runLazyKeeperPass(db, start + 2000, true)
+
+      // ASSERT
+      expect(result).toBe('done')
+      expect(result1).toBe('throttled')
+      expect(result2).toBe('done')
+      expect(processQueuedRedeems).toHaveBeenCalledTimes(2)
+    })
+
+    it('should settle a mid-pass operation exactly once without overlapping runs', async () => {
+      // ARRANGE
+      expect.assertions(3)
+      let releaseGate!: () => void
+      const gate = new Promise<void>((resolve) => {
+        releaseGate = resolve
+      })
+      vi.mocked(processQueuedRedeems).mockImplementationOnce(async () => {
+        await gate
+        return { attempted: 0, settled: 0 }
+      })
+
+      // ACT
+      const first = runLazyKeeperPass(db, Date.now(), false)
+      await new Promise((resolve) => setImmediate(resolve))
+      const operation = runLazyKeeperPass(db, Date.now(), true)
+      const operation1 = runLazyKeeperPass(db, Date.now(), true)
+      releaseGate()
+      const [result, result1] = await Promise.all([first, operation, operation1])
+
+      // ASSERT — the first pass reruns once for the queued operations, so
+      // redeems are attempted twice in total despite two mid-pass operations.
+      expect(result).toBe('done')
+      expect(result1).toBe('done')
+      expect(processQueuedRedeems).toHaveBeenCalledTimes(2)
+    })
   })
 
   describe('unexpected behavior', () => {
