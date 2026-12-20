@@ -6,8 +6,9 @@
 // monitor watches its output — with zero execution risk. Activation is the
 // deliberate step of wiring the executor, not a config flag flip on untested
 // machinery.
-import { ltvAction, ltvBand, ltvTarget, minActionUsd } from './config.js'
+import { harvestAddress, harvestMargin, ltvAction, ltvBand, ltvTarget, minActionUsd } from './config.js'
 import { type ExecutionReport, executeLeveragePlan, leverageExecutionEnabled } from './execute.js'
+import { executeHarvestSweep, planHarvestSweep } from './harvest.js'
 import { decideKeeperAction } from './health.js'
 import { type LeverageExecutionPlan, planBorrow, planRepay } from './plan.js'
 import type { fetchKaminoUsdg, fetchLendPositions, LendPositionSnapshot } from './positions.js'
@@ -24,11 +25,19 @@ export interface PositionPassOutcome {
   execution: ExecutionReport | null
 }
 
+export interface HarvestPassOutcome {
+  sweepUsd: number
+  configured: boolean
+  skipped: string | null
+  execution: { transferSignature: string; withdrawSignature: string } | { error: string } | null
+}
+
 export interface KeeperPassReport {
   outcomes: PositionPassOutcome[]
   acted: number
   skipped: number
   executionEnabled: boolean
+  harvest: HarvestPassOutcome
 }
 
 export interface PositionExtras {
@@ -146,10 +155,49 @@ export async function keeperPass(owner: string, deps: KeeperDeps): Promise<Keepe
     })
   }
 
+  // Harvest sweep — protocol revenue above the safety floor. Skipped when
+  // any position acted this pass: the reads behind the sizing predate those
+  // executions and the next pass re-evaluates from fresh state anyway.
+  const harvest = await harvestPass(owner, positions, stableUsd, outcomes)
+
   return {
     acted: outcomes.filter((outcome) => outcome.plan !== null).length,
     executionEnabled: leverageExecutionEnabled(),
+    harvest,
     outcomes,
     skipped: outcomes.filter((outcome) => outcome.plan === null).length,
+  }
+}
+
+// One harvest evaluation over the whole stable leg — deliberately total, not
+// per position: the leg is shared inventory and the floor is total debt.
+async function harvestPass(
+  owner: string,
+  positions: LendPositionSnapshot[],
+  stableUsd: number,
+  outcomes: PositionPassOutcome[],
+): Promise<HarvestPassOutcome> {
+  const totalDebtUsd = positions.reduce((sum, position) => sum + position.debtUsd, 0)
+  const sweepUsd = planHarvestSweep({
+    margin: harvestMargin(),
+    minActionUsd: minActionUsd(),
+    stableDepositsUsd: stableUsd,
+    totalDebtUsd,
+  })
+  const configured = harvestAddress() != null
+  const base = { configured, execution: null, sweepUsd }
+
+  if (!(sweepUsd > 0)) return { ...base, skipped: 'nothing above the floor' }
+  if (!configured) return { ...base, skipped: 'FIMS_HARVEST_ADDRESS not configured — report-only' }
+  if (outcomes.some((outcome) => outcome.execution)) {
+    return { ...base, skipped: 'position actions executed this pass — stale reads' }
+  }
+  if (!leverageExecutionEnabled()) return { ...base, skipped: 'shadow mode' }
+
+  try {
+    const execution = await executeHarvestSweep(owner, sweepUsd)
+    return { ...base, execution, skipped: null }
+  } catch (error) {
+    return { ...base, execution: { error: error instanceof Error ? error.message : 'harvest failed' }, skipped: null }
   }
 }

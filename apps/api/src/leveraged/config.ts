@@ -95,3 +95,39 @@ export function harvestMargin(): number {
 export function minActionUsd(): number {
   return envFloat('FIMS_LEVERAGE_MIN_ACTION_USD', 25)
 }
+
+// Kamino venue of the leveraged stable leg — deliberately distinct from the
+// FUSD backing venue: one wallet has ONE obligation per market, and the
+// harvest sweep reads the leveraged leg as the obligation in THIS market.
+// Sharing the FUSD venue would entangle member backing with loop inventory
+// and the harvest could eat member money — so the pair is fail-closed
+// required here (no fallback) and asserted different from the FUSD venue.
+export function leverageKaminoVenue(): { market: string; reserve: string } {
+  const market = process.env['FIMS_LEVERAGE_KAMINO_MARKET']
+  const reserve = process.env['FIMS_LEVERAGE_KAMINO_RESERVE']
+  if (!market || !reserve) {
+    throw new Error('FIMS_LEVERAGE_KAMINO_MARKET / FIMS_LEVERAGE_KAMINO_RESERVE are not configured')
+  }
+  const fusdMarket = process.env['FIMS_USD_YIELD_MARKET']
+  const fusdReserve = process.env['FIMS_USD_YIELD_RESERVE']
+  if (fusdMarket && fusdReserve && market === fusdMarket && reserve === fusdReserve) {
+    throw new Error('leveraged Kamino venue must differ from the FUSD backing venue — harvest would eat member backing')
+  }
+  return { market, reserve }
+}
+
+// Whether the leveraged Kamino venue is configured at all — reads report an
+// empty leg instead of throwing so monitoring can distinguish "no venue"
+// from "no position". Presence only: a same-as-FUSD misconfiguration still
+// throws loudly in leverageKaminoVenue rather than masquerading as absent.
+export function leverageKaminoConfigured(): boolean {
+  return !!(process.env['FIMS_LEVERAGE_KAMINO_MARKET'] && process.env['FIMS_LEVERAGE_KAMINO_RESERVE'])
+}
+
+// Operator destination of the harvest sweep — the accumulated spread above
+// the safety floor is protocol revenue and swept here. Unset means the
+// harvest never executes (report-only) — a missing address must never guess.
+export function harvestAddress(): string | null {
+  const value = process.env['FIMS_HARVEST_ADDRESS']?.trim()
+  return value ? value : null
+}

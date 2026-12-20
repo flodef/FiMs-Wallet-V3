@@ -202,6 +202,12 @@ export const handleLeveragedKeeperRun = () =>
     return {
       acted: report.acted,
       executionEnabled: report.executionEnabled,
+      harvest: {
+        configured: report.harvest.configured,
+        execution: report.harvest.execution,
+        skipped: report.harvest.skipped,
+        sweepUsd: report.harvest.sweepUsd,
+      },
       runs: report.outcomes.map((outcome) => ({
         amountUsd: outcome.decision.amountUsd,
         decision: outcome.decision.kind,

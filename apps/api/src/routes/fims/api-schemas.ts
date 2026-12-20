@@ -306,15 +306,26 @@ export class LeveragedKeeperRunRow extends Schema.Class<LeveragedKeeperRunRow>('
   vaultId: Schema.Number,
 }) {}
 
+export class LeveragedHarvestRow extends Schema.Class<LeveragedHarvestRow>('LeveragedHarvestRow')({
+  configured: Schema.Boolean,
+  // Harvest execution outcome: signatures on success, error string on
+  // failure — null when the sweep did not run (see skipped reason).
+  execution: Schema.NullOr(Schema.Any),
+  skipped: Schema.NullOr(Schema.String),
+  sweepUsd: Schema.Number,
+}) {}
+
 export class LeveragedKeeperRunReport extends Schema.Class<LeveragedKeeperRunReport>('LeveragedKeeperRunReport')({
   acted: Schema.Number,
   executionEnabled: Schema.Boolean,
+  harvest: LeveragedHarvestRow,
   runs: Schema.Array(LeveragedKeeperRunRow),
   skipped: Schema.Number,
 }) {}
 
 export class LeveragedStatusReport extends Schema.Class<LeveragedStatusReport>('LeveragedStatusReport')({
   backing: LeveragedBackingReport,
+  harvestAddress: Schema.NullOr(Schema.String),
   harvestableUsd: Schema.Number,
   healthy: Schema.Boolean,
   issues: Schema.Array(Schema.String),

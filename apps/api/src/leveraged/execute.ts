@@ -25,7 +25,7 @@ import {
 import { assertCustodySimulation, custodialSigner, sendCustodialTransaction } from '../custodial.js'
 import { rpcCall, rpcUrl } from '../solana-util.js'
 import { asInstructionList, assertSafeYieldInstructions, toInstruction } from '../yield-placement.js'
-import { USDC_MINT, USDG_MINT } from './config.js'
+import { leverageKaminoVenue, USDC_MINT, USDG_MINT } from './config.js'
 import type { LeverageExecutionPlan, LeverageStep } from './plan.js'
 import type { LendPositionSnapshot } from './positions.js'
 
@@ -183,11 +183,10 @@ export async function buildKaminoInstructionsPayload(
   amountUnits: number,
   wallet: string,
 ): Promise<unknown> {
-  const market = process.env['FIMS_LEVERAGE_KAMINO_MARKET'] ?? process.env['FIMS_USD_YIELD_MARKET']
-  const reserve = process.env['FIMS_LEVERAGE_KAMINO_RESERVE'] ?? process.env['FIMS_USD_YIELD_RESERVE']
-  if (!market || !reserve) {
-    throw new Error('FIMS_LEVERAGE_KAMINO_MARKET/RESERVE (or the FIMS_USD_YIELD fallback) are not configured')
-  }
+  // The venue is fail-closed configured and asserted distinct from the FUSD
+  // backing venue — see config.ts. No fallback: depositing loop stables into
+  // the backing reserve would entangle member money with loop inventory.
+  const { market, reserve } = leverageKaminoVenue()
   const res = await fetch(`${KAMINO_KTX_API()}/klend/${action}-instructions`, {
     body: JSON.stringify({ amount: `${amountUnits}`, market, reserve, wallet }),
     headers: { 'content-type': 'application/json' },

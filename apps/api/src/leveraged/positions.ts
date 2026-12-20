@@ -5,12 +5,10 @@
 //
 // These reads cost nothing but RPC/indexer quota — no Neon. That is what
 // makes the 5-minute health monitor economically viable.
-import type { LeveragedProduct } from './config.js'
-import { LEVERAGED_PRODUCTS } from './config.js'
+import { LEVERAGED_PRODUCTS, type LeveragedProduct, leverageKaminoConfigured, leverageKaminoVenue } from './config.js'
 
 const JUP_LEND_API = () => process.env['JUPITER_LEND_API'] ?? 'https://api.jup.ag/lend/v1'
 const KAMINO_API = 'https://api.kamino.finance'
-const KAMINO_MARKET = () => process.env['FIMS_KAMINO_MARKET'] ?? '47tfyEG9SsdEnUm9cw5kY9BXngQGqu3LBoop9j5uTAv8'
 const FETCH_MS = 20_000
 
 function jupHeaders(): Record<string, string> {
@@ -117,11 +115,13 @@ export async function fetchLendPositions(owner: string): Promise<LendPositionSna
 // leg shared by both products. Attribution per product is ledger-tracked;
 // this read is the on-chain total the allocations must reconcile against.
 export async function fetchKaminoUsdg(owner: string): Promise<{ amountUnits: number; reserve: string | null }> {
+  if (!leverageKaminoConfigured()) return { amountUnits: 0, reserve: null }
+  const venue = leverageKaminoVenue()
   const [oblRes, resRes] = await Promise.all([
-    fetch(`${KAMINO_API}/kamino-market/${KAMINO_MARKET()}/users/${owner}/obligations`, {
+    fetch(`${KAMINO_API}/kamino-market/${venue.market}/users/${owner}/obligations`, {
       signal: AbortSignal.timeout(FETCH_MS),
     }),
-    fetch(`${KAMINO_API}/kamino-market/${KAMINO_MARKET()}/reserves/metrics`, {
+    fetch(`${KAMINO_API}/kamino-market/${venue.market}/reserves/metrics`, {
       signal: AbortSignal.timeout(FETCH_MS),
     }),
   ])
@@ -147,6 +147,7 @@ export async function fetchKaminoUsdg(owner: string): Promise<{ amountUnits: num
   for (const obligation of list) {
     for (const deposit of obligation?.state?.deposits ?? []) {
       if (!deposit.depositReserve || deposit.depositReserve.startsWith('11111111')) continue
+      if (deposit.depositReserve !== venue.reserve) continue
       const reserve = byAddr[deposit.depositReserve]
       if (!reserve || String(reserve.liquidityToken ?? '').toUpperCase() !== 'USDG') continue
       const raw = Number(deposit.depositedAmount || 0)

@@ -5,6 +5,7 @@
 import { address, createSolanaRpc } from '@solana/kit'
 import { rpcCall, rpcUrl } from '../solana-util.js'
 import {
+  harvestAddress,
   harvestMargin,
   LEVERAGED_PRODUCTS,
   type LeveragedProduct,
@@ -51,6 +52,10 @@ export interface LeveragedStatusReport {
     healthy: boolean
   }
   harvestableUsd: number
+  // Operator destination of the sweeps — public by design: the harvest
+  // history IS this address's incoming USDG transfers, auditable on-chain
+  // by anyone, no database needed.
+  harvestAddress: string | null
   healthy: boolean
   issues: string[]
 }
@@ -163,6 +168,7 @@ export async function leveragedStatus(owner: string): Promise<LeveragedStatusRep
       stableDepositsUsd: stableUsd,
       supplyUsd,
     },
+    harvestAddress: harvestAddress(),
     harvestableUsd: harvestableUsd(stableUsd, totalDebtUsd, harvestMargin()),
     healthy: issues.length === 0,
     issues,
