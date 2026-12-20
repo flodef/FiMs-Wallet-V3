@@ -24,16 +24,20 @@ import {
   redeemLiquidity,
   wrappedProductConfig,
 } from './custodial.js'
-import { tokens, transactions, wrappedClaims } from './db/schema.js'
+import { transactions, wrappedClaims } from './db/schema.js'
 import { type Db, runTransaction } from './db/service.js'
 import { getFimsFeeRate } from './fee-config.js'
-import { lastImpliedWrappedPrice, PRICE_STALE_MS, wrappedPriceBreaker } from './routes/fims/helpers.js'
+import { leveragedCarveRaw, leveragedCostBasisEur } from './leveraged/redeem-core.js'
+import { lastImpliedWrappedPrice, wrappedPriceBreaker } from './routes/fims/helpers.js'
+import { backingUnitsForRedeem } from './share-rate.js'
 import { fetchDonationTransaction } from './solana-rpc.js'
 import { formatTokenUnits } from './solana-util.js'
 import { withKeeperLease } from './strategy-delegate.js'
 import { memberLinkedTo } from './tontine-reconcile.js'
+import { priceWrappedLeg } from './wrapped-pricing.js'
 
 const BATCH_LIMIT = 20
+const TONTINE_RATE = 0.1
 
 export async function processQueuedRedeems(db: Db): Promise<{ attempted: number; settled: number }> {
   const report = await withKeeperLease(db, 'wrapped-redeem', () => settleQueuedRedeems(db))
@@ -79,18 +83,15 @@ async function settleQueuedRedeems(db: Db): Promise<{ attempted: number; settled
       }
 
       // Re-price at settlement time: the member locked product units at
-      // deposit, the backing paid out tracks the current index (same fee).
-      // The settlement must pass the SAME circuit breakers the live handler
-      // applies — a queued claim must not settle at a price the user path
-      // would refuse.
-      const tokenRow = (
-        await db
-          .select({ updatedAt: tokens.updatedAt, value: tokens.value })
-          .from(tokens)
-          .where(eq(tokens.symbol, config.symbol))
-      )[0]
-      const price = tokenRow?.value ?? 0
-      if (price <= 0 || !tokenRow || Date.now() - tokenRow.updatedAt.getTime() > PRICE_STALE_MS) continue
+      // deposit, the backing paid out tracks the current rate (same fee).
+      // The settlement goes through the SAME pricing pipeline as the live
+      // handler — computed-rate products price off the backing composition,
+      // index products off the tokens table — and the SAME circuit
+      // breakers, so a queued claim never settles at a price the user path
+      // would refuse. A pricing failure is retryable: skip, settle next tick.
+      const priced = await priceWrappedLeg(db, product as FimsWrappedProduct, config, custody)
+      if (!priced.ok) continue
+      const { priceEur: price, rateScaled: priceScaled } = priced.ok
       const lastImplied = await lastImpliedWrappedPrice(db, config.symbol)
       if (lastImplied && Math.abs(price / lastImplied - 1) > wrappedPriceBreaker()) {
         console.warn(
@@ -100,10 +101,28 @@ async function settleQueuedRedeems(db: Db): Promise<{ attempted: number; settled
         continue
       }
 
-      const priceScaled = BigInt(Math.round(price * 1e9))
       const feeScaled = BigInt(Math.round((1 - getFimsFeeRate()) * 1e9))
       const productUnits = delta.rawAmount
-      const backingUnits = (productUnits * priceScaled * feeScaled) / 1_000_000_000_000_000_000n
+      // The SAME custodial carve the live handler enforces — a queued redeem
+      // settling through the keeper must never be a way around the tontine
+      // share. The cost basis is aggregated from the member's ledger rows
+      // with the client-identical rules; a null basis counts as zero.
+      const basisRows = await db
+        .select({
+          amount: transactions.amount,
+          donationAmount: transactions.donationAmount,
+          movement: transactions.movement,
+          type: transactions.type,
+        })
+        .from(transactions)
+        .where(and(eq(transactions.userId, member.id), eq(transactions.token, config.symbol)))
+      const carveUnits = leveragedCarveRaw({
+        basisEur: leveragedCostBasisEur(basisRows),
+        priceEur: price,
+        productRaw: productUnits,
+        tontineRate: TONTINE_RATE,
+      })
+      const backingUnits = backingUnitsForRedeem(productUnits - carveUnits, priceScaled, feeScaled)
       if (backingUnits <= 0n) continue
 
       if (backingUnits > (await redeemLiquidity(product))) continue
@@ -130,7 +149,13 @@ async function settleQueuedRedeems(db: Db): Promise<{ attempted: number; settled
 
       // Same claim → 'minted' → 'recorded' progression as the live handler:
       // the ledger write replays idempotently if the process dies between.
-      const custodialSignature = await custodialRedeem(product, solAddress(fetched.payer), productUnits, backingUnits)
+      const custodialSignature = await custodialRedeem(
+        product,
+        solAddress(fetched.payer),
+        productUnits,
+        backingUnits,
+        carveUnits,
+      )
       const mintedTransition = await db
         .update(wrappedClaims)
         .set({ custodialSignature, state: 'minted', updatedAt: new Date() })
@@ -170,9 +195,14 @@ async function settleQueuedRedeems(db: Db): Promise<{ attempted: number; settled
         if (!flipped.length) return false
         await tx.insert(transactions).values({
           address: fetched.payer,
-          amount: formatTokenUnits(-productUnits, 6),
+          // amount = BURNED units net of carve, donation rides ON TOP —
+          // the exact convention of the live handler and every
+          // carve-carrying outflow row.
+          amount: formatTokenUnits(-(productUnits - carveUnits), 6),
           cost: movement,
           date: fetched.blockTime ?? new Date(),
+          donationAmount: carveUnits > 0n ? formatTokenUnits(carveUnits, 6) : null,
+          donationTarget: carveUnits > 0n ? ('tontine' as const) : null,
           movement: -movement,
           signature: `${claim.signature}:${claim.mint}`,
           token: config.symbol,

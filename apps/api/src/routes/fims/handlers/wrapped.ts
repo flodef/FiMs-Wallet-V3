@@ -12,18 +12,20 @@ import {
   redeemLiquidity,
   wrappedProductConfig,
 } from '../../../custodial.js'
-import { tokens, transactions, users, wrappedClaims } from '../../../db/schema.js'
+import { transactions, users, wrappedClaims } from '../../../db/schema.js'
 import { withDb, withTransaction } from '../../../db/service.js'
 import { getFimsFeeRate } from '../../../fee-config.js'
+import { leveragedCarveRaw, leveragedCostBasisEur } from '../../../leveraged/redeem-core.js'
 import { requireNotDemo, verifyWalletRequest } from '../../../services/auth/service.js'
+import { backingUnitsForRedeem, productUnitsForDeposit } from '../../../share-rate.js'
 import { fetchDonationTransaction } from '../../../solana-rpc.js'
 import { formatTokenUnits } from '../../../solana-util.js'
+import { priceWrappedLeg } from '../../../wrapped-pricing.js'
 import { BadRequest, CustodialUnavailable, type WrappedTxBody } from '../api.js'
 import {
   addressLinkedToUser,
   insertFailed,
   lastImpliedWrappedPrice,
-  PRICE_STALE_MS,
   requireMember,
   wrappedDailyCap,
   wrappedPriceBreaker,
@@ -36,6 +38,8 @@ import {
 // with no executor (HTTP then reports inFlight, the keeper only scans
 // 'awaiting_liquidity' — manual admin unblock required).
 class WrappedClaimInFlight extends Error {}
+
+const TONTINE_RATE = 0.1
 
 export const handleWrappedConfig = () =>
   Effect.gen(function* () {
@@ -147,35 +151,66 @@ export function wrappedTransfer(signature: string, direction: 'deposit' | 'redee
     // otherwise make NAV-lag arbitrage free.
     const prepared: {
       backingUnits: bigint
+      carveUnits: bigint
       delta: (typeof matches)[number]['delta']
       price: number
       product: FimsWrappedProduct
       productUnits: bigint
       symbol: string
     }[] = []
+    // Cost basis per symbol for the tontine carve — the same aggregation
+    // rules as the client (gifts never count as buys), exact for protocol
+    // tokens because movements are EUR values at the row's own rate. Only
+    // redeems realize a gain; deposits never carve.
+    const basisBySymbol = new Map<string, null | number>()
+    if (direction === 'redeem') {
+      for (const symbol of new Set(
+        matches
+          .map((entry) => wrappedProductConfig(entry.product as FimsWrappedProduct)?.symbol)
+          .filter((s): s is string => !!s),
+      )) {
+        const rows = yield* withDb((db) =>
+          db
+            .select({
+              amount: transactions.amount,
+              donationAmount: transactions.donationAmount,
+              movement: transactions.movement,
+              type: transactions.type,
+            })
+            .from(transactions)
+            .where(and(eq(transactions.userId, member.id), eq(transactions.token, symbol))),
+        )
+        basisBySymbol.set(symbol, leveragedCostBasisEur(rows))
+      }
+    }
+    // Legs are priced through the shared pipeline the queued-redeem keeper
+    // also uses — both paths must agree exactly on the conversion rate.
+    // Composition cache: one chain read per computed-rate product even when
+    // a transaction carries several legs of it.
+    const legPrices = new Map<FimsWrappedProduct, { priceEur: number; rateScaled: bigint }>()
     for (const { delta, product } of matches) {
       const config = wrappedProductConfig(product as FimsWrappedProduct)
       if (!config) return yield* Effect.fail(new CustodialUnavailable({ reason: `${product} mint is not configured` }))
       if (delta.decimals !== 6)
         return yield* Effect.fail(new CustodialUnavailable({ reason: `${product} mint expects 6-decimal tokens` }))
-      const tokenRows = yield* withDb((db) =>
-        db
-          .select({ updatedAt: tokens.updatedAt, value: tokens.value })
-          .from(tokens)
-          .where(eq(tokens.symbol, config.symbol)),
-      )
-      const tokenRow = tokenRows[0]
-      const price = tokenRow?.value ?? 0
-      if (price <= 0 || !tokenRow)
-        return yield* Effect.fail(
-          new CustodialUnavailable({ reason: `${config.symbol} price index is not configured` }),
-        )
-      if (Date.now() - tokenRow.updatedAt.getTime() > PRICE_STALE_MS)
-        return yield* Effect.fail(
-          new CustodialUnavailable({
-            reason: `stale price for ${config.symbol}: ${tokenRow.updatedAt.toISOString()}`,
-          }),
-        )
+
+      if (!legPrices.has(product as FimsWrappedProduct)) {
+        // priceWrappedLeg never throws for business failures — it returns
+        // { error } — so unexpected rejections surface as DatabaseError,
+        // the same contract as every other withDb read here.
+        const priced = yield* withDb((db) => priceWrappedLeg(db, product as FimsWrappedProduct, config, custody))
+        if (!priced.ok) return yield* Effect.fail(new CustodialUnavailable({ reason: priced.error }))
+        legPrices.set(product as FimsWrappedProduct, priced.ok)
+      }
+      // Exact integer math: rate and the fee are scaled to 1e9 fractions.
+      // `price` is the EUR valuation for ledger rows and the circuit
+      // breaker; `priceScaled` is the conversion rate — the two coincide
+      // for index products but differ for computed-rate products (FUSD
+      // converts in backing units, valued in EUR for the ledger).
+      const { priceEur: price, rateScaled: priceScaled } = legPrices.get(product as FimsWrappedProduct) as {
+        priceEur: number
+        rateScaled: bigint
+      }
       const lastImplied = yield* withDb((db) => lastImpliedWrappedPrice(db, config.symbol))
       if (lastImplied && Math.abs(price / lastImplied - 1) > wrappedPriceBreaker())
         return yield* Effect.fail(
@@ -183,17 +218,30 @@ export function wrappedTransfer(signature: string, direction: 'deposit' | 'redee
             reason: `${config.symbol} price moved ${(Math.abs(price / lastImplied - 1) * 100).toFixed(1)}% — circuit breaker`,
           }),
         )
-      // Exact integer math: price and the fee are scaled to 1e9 fractions.
-      const priceScaled = BigInt(Math.round(price * 1e9))
       const feeScaled = BigInt(Math.round((1 - getFimsFeeRate()) * 1e9))
       const received = delta.rawAmount
+      // The tontine carve on the realized gain is computed server-side and
+      // enforced in custody: the backing is delivered on the NET-of-carve
+      // units only, the carve units are routed to the tontine wallet in the
+      // same settlement transaction. A null basis counts as zero — the whole
+      // value is gain, so cost cannot be hidden.
+      const carveUnits =
+        direction === 'redeem'
+          ? leveragedCarveRaw({
+              basisEur: basisBySymbol.get(config.symbol) ?? null,
+              priceEur: price,
+              productRaw: received,
+              tontineRate: TONTINE_RATE,
+            })
+          : 0n
       const backingUnits =
-        direction === 'deposit' ? received : (received * priceScaled * feeScaled) / 1_000_000_000_000_000_000n
-      const productUnits = direction === 'deposit' ? (received * feeScaled) / priceScaled : received
+        direction === 'deposit' ? received : backingUnitsForRedeem(received - carveUnits, priceScaled, feeScaled)
+      const productUnits = direction === 'deposit' ? productUnitsForDeposit(received, priceScaled, feeScaled) : received
       if (productUnits <= 0n || backingUnits <= 0n)
         return yield* Effect.fail(new BadRequest({ reason: 'amount too small' }))
       prepared.push({
         backingUnits,
+        carveUnits,
         delta,
         price,
         product: product as FimsWrappedProduct,
@@ -390,7 +438,7 @@ export function wrappedTransfer(signature: string, direction: 'deposit' | 'redee
         try: () =>
           direction === 'deposit'
             ? custodialMint(row.product, solAddress(tx.payer), row.productUnits, row.backingUnits)
-            : custodialRedeem(row.product, solAddress(tx.payer), row.productUnits, row.backingUnits),
+            : custodialRedeem(row.product, solAddress(tx.payer), row.productUnits, row.backingUnits, row.carveUnits),
       })
       const mintedTransition = yield* withDb((db) =>
         db
@@ -438,14 +486,21 @@ export function wrappedTransfer(signature: string, direction: 'deposit' | 'redee
           )
           .returning({ mint: wrappedClaims.mint })
         if (!recorded.length) return []
+        // amount = the BURNED units net of carve; the carve rides as
+        // donation_amount ON TOP with donation_target='tontine', so
+        // |amount| + donation equals the total units the member sent — the
+        // exact convention every carve-carrying outflow row follows, and
+        // the tontine reconciliation invariant stays intact.
+        const burnUnits = row.productUnits - row.carveUnits
         return await dbTx
           .insert(transactions)
           .values({
             address: tx.payer,
-            amount:
-              direction === 'deposit' ? formatTokenUnits(row.productUnits, 6) : formatTokenUnits(-row.productUnits, 6),
+            amount: direction === 'deposit' ? formatTokenUnits(row.productUnits, 6) : formatTokenUnits(-burnUnits, 6),
             cost: movement,
             date: tx.blockTime ?? new Date(),
+            donationAmount: direction === 'redeem' && row.carveUnits > 0n ? formatTokenUnits(row.carveUnits, 6) : null,
+            donationTarget: direction === 'redeem' && row.carveUnits > 0n ? ('tontine' as const) : null,
             movement: direction === 'deposit' ? movement : -movement,
             signature: `${signature}:${row.delta.mint}`,
             token: row.symbol,

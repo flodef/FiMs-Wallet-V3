@@ -15,6 +15,7 @@ import { AccountRole, type Address, address, createSolanaRpc, type Instruction }
 import { findAssociatedTokenPda } from '@solana-program/token'
 import type { FimsWrappedProduct, WrappedProductConfig } from './custodial.js'
 import { envList } from './env.js'
+import { kaminoPositionBackingUnits } from './kamino-position.js'
 import { fetchProviderInstructions, rpcCall, rpcUrl } from './solana-util.js'
 
 const JUPITER_EARN_API = () => process.env['JUPITER_EARN_API'] ?? 'https://api.jup.ag/lend/v1/earn'
@@ -241,4 +242,27 @@ export async function yieldInstructions(
 
   await assertSafeYieldInstructions(type, instructions, wallet)
   return instructions
+}
+
+// Backing units the product's yield position is worth, in the backing
+// token's base units. Kamino positions live inside an obligation — the
+// kTokens never sit in a custody ATA — so the valuation reads the
+// obligation state through the Kamino API instead of token balances.
+// Jupiter Earn positions are liquid jl tokens in a custody ATA; their
+// balance is a slight undercount of the backing (the receipt appreciates)
+// which is the conservative side for liquidity and monitor math.
+export async function yieldBackingUnits(product: FimsWrappedProduct, wallet: Address): Promise<bigint> {
+  const type = yieldType(product)
+  if (!type) return 0n
+  if (type === 'kamino') {
+    const market = process.env['FIMS_USD_YIELD_MARKET']
+    const reserve = process.env['FIMS_USD_YIELD_RESERVE']
+    if (!market || !reserve) throw new Error('FIMS_USD_YIELD_MARKET / FIMS_USD_YIELD_RESERVE are not configured')
+    return kaminoPositionBackingUnits(wallet, market, reserve)
+  }
+  const ata = await yieldPositionAta(product, wallet)
+  if (!ata) return 0n
+  const rpc = createSolanaRpc(rpcUrl())
+  const { tokenBalance } = await import('./solana-util.js')
+  return tokenBalance(rpc, ata).catch(() => 0n)
 }

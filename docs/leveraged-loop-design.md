@@ -87,6 +87,54 @@ par le user au prix de la simplicité.
 Reste à faire côté produits stables : insérer jlEURC/jlUSDG dans la table `tokens`
 (post-restauration DB) pour le price-sync, vérifier l'affichage wallet.
 
+## FUSD — le share token USD custodial (décision user 2026-12-22, suite du pivot)
+
+Le pivot ci-dessus reste vrai pour l'EUR (jlEURC non-custodial, live dans le tab
+Épargne). Mais pour l'USDG, le rendement Kamino (~12,5% vs ~3,5% Jupiter Lend)
+impose une obligation — les kTokens ne rentrent jamais dans le wallet du membre,
+donc position invisible, cost basis impossible depuis les transfers on-chain,
+carve in-kind impossible, yield échappant au carve par la base par des stables.
+**Seule la voie custodiale rend le carve exact** — c'est la raison d'être de FUSD.
+
+Architecture (implémentée) :
+
+- **FUSD = share token du pool de backing**. Le backing est placé dans l'obligation
+  Kamino du wallet custodial (réserve USDG, env `FIMS_USD_YIELD_MARKET`/`FIMS_USD_YIELD_RESERVE`).
+  Le taux de conversion n'est PAS un index opéré : c'est `backing-per-share` exact,
+  calculé live à chaque requête depuis l'état de la chaîne —
+  `(float + vault + position Kamino valorisée) / supply on-chain`. Bootstrap à
+  exactement 1.0 (supply 0), structurellement monotone croissant (fees + yield
+  accrue au pool) — une baisse = fuite ou perte, c'est ce que surveille le monitor.
+- **`kamino-position.ts`** — lecture obligation-aware : `depositedAmount` (unités
+  kToken) / `exchangeRate` (metrics Kamino) = backing USDG. Les dépôts sont filtrés
+  par réserve, donc plusieurs systèmes peuvent partager la même obligation tant
+  qu'ils utilisent des RÉSERVES DIFFÉRENTES (FUSD vs pool stable levier — NE
+  JAMAIS les pointer sur la même réserve, l'attribution deviendrait impossible).
+- **Conversion exacte des deux côtés** : mint = backing×(1−fee)/rate, redeem =
+  units×rate×(1−fee). Pas de spread, pas d'arbitrage de lag — round-trip = double
+  fee, par construction. Le circuit breaker rate-of-change et les caps 24h restent
+  appliqués (borne de blast radius clé compromise).
+- **Carve tontine exact, custodial** : le serveur calcule le cost basis depuis le
+  ledger (règles client-identiques), prélève 10% du gain en unités produit dans la
+  tx de settlement (burn net + carve → tontine + backing → membre). Le carve reste
+  dans le système comme claims appartenant à la tontine — l'invariant de backing
+  tient en permanence. Appliqué dans le handler live ET dans le keeper de file
+  (`wrapped-reconcile`) — aucune voie de contournement. Convention ledger :
+  `amount` = net burné, `donation_amount` = carve ON TOP, `donation_target='tontine'`.
+- **Valorisation EUR** : `backingPerShare × prix USDG` — écrite dans `tokens.value`
+  par `syncTokenPrices` (source `backing-rate`, pas de liquidity floor puisque le
+  token n'est pas tradé). Le row tokens FUSD est display-only : les conversions
+  n'en dépendent jamais, mais la fraîcheur de USDG (20 min) gate les conversions
+  car la valorisation EUR du ledger doit être cohérente.
+- **Monitor backing** : pour un produit computed-rate, comparer backing à
+  supply×rate serait circulaire — l'invariant sans-état est la PARITÉ : backing ≥
+  supply au pair. En dessous = unités en circulation que le backing ne peut honorer.
+
+Ops avant activation : créer le mint (`bun apps/api/scripts/create-fims-mints.ts
+--keypair <custodial.json> --rpc mainnet`), env `FIMS_USD_MINT` +
+`FIMS_USD_YIELD=kamino` + market/reserve, row `tokens` FUSD, vérifier que la
+réserve Kamino choisie n'est PAS celle du pool levier.
+
 ## Les deux boucles (ségrégation par produit)
 
 - **FSOL** : collatéral JupSOL sur Jupiter Lend (vault 13) → borrow USDC → swap USDG → dépôt Kamino.
@@ -199,8 +247,9 @@ par wallet, il suffit de substituer la clé custodiale :
 ⬜ Séparation clé mint / clé positions
 ✅ Vérification on-chain : FSOL = wallet perso admin (SPL legacy), FLiP = vanity FiMsy… (T22) — migration des authorities = étape ops signée par le user, à faire avant le go-live
 ✅ Exécuteur keeper : transactions complètes par step pré-construites par les providers (pattern Dashboard éprouvé), chaque tx passant par assertCustodySimulation avant envoi ; ExactIn partout (jamais ExactOut), repay résiduel absorbé par la passe suivante
-⬜ Ops CRITIQUE : clé custodiale ABSENTE des env Vercel prod — constaté au smoke test keeper-run 2026-12-21 (erreur "CUSTODIAL_KEYPAIR is not configured" en runtime). Suite au pivot jlEURC/jlUSDG, FIMS_EURO_MINT/FIMS_USD_MINT ne sont plus nécessaires (mints abandonnés) — il faut UNE clé custodiale pour le système levier : positions + mint FSOL/FLiP après migration des authorities. Création/restauration = étape ops signée par le user.
+⬜ Ops CRITIQUE : clé custodiale ABSENTE des env Vercel prod — constaté au smoke test keeper-run 2026-12-21 (erreur "CUSTODIAL_KEYPAIR is not configured" en runtime). **Clarification 2026-12-22 : CUSTODIAL_KEYPAIR ≠ clé vanity FiMsy…** — ce sont deux clés distinctes. `FiMsyZhiBnpEvucssiCDXgiiK3kwUSmRxmr8keV3nJJF` (vérifié on-chain) est la mint authority de FLiP seulement — irremplaçable, nécessaire pour la migration d'authority. `CUSTODIAL_KEYPAIR` est la clé opérationnelle hot-wallet (garde + signature) — comme EURF/USDF ne sont jamais partis en prod et que les positions levier n'existent pas encore, **elle peut être régénérée si introuvable** sans rien perdre. Une seule clé custodiale sert alors : positions levier + mint FSOL/FLiP après migration + mint/garde FUSD.
 ✅ Smoke test shadow validé en lecture mainnet (wallet Dashboard, positions réelles) : chaîne lecture→décision→plan correcte — position JLP vault 50 à LTV 63.7% correctement détectée au-dessus du trigger 60% avec plan repay séquencé (withdraw 16.3k USDG → swap ExactIn → repay ~16.1k USD), position JupSOL vault 52 correctement "within band"
 ⬜ Ops : ajouter JUPITER_API_KEY aux env Vercel du wallet — la clé dans pass fims/jupiter-api-key semble PÉRIMÉE (403 au 2026-12-20), en regénérer une sur le portal Jupiter ou copier celle du Dashboard
-⬜ Comptabilité d'attribution : la pool USDG Kamino est PARTAGÉE avec le backing fims-usd — le harvest floor doit soustraire la part fims-usd (tables ledger post-restauration DB)
+⬜ Ops FUSD : (1) créer le mint T22 — `bun apps/api/scripts/create-fims-mints.ts --keypair <custodial.json> --rpc <mainnet>` (la clé DOIT être celle de CUSTODIAL_KEYPAIR) ; (2) env `FIMS_USD_MINT` + `FIMS_USD_YIELD=kamino` + `FIMS_USD_YIELD_MARKET` + `FIMS_USD_YIELD_RESERVE` (réserve distincte du pool levier — ex. `JBmLCoKqjdKSStK45onRqe6U6sxVgSpdXoeXe4h7NwJw` à 12,55% sur le marché OnRe `47tfyEG9SsdEnUm9cw5kY9BXngQGqu3LBoop9j5uTAv8`, celle qu'utilise déjà la trésorerie) ; (3) row `tokens` FUSD + vérifier row USDG présente et fraîche (la conversion gate sur sa fraîcheur 20 min) ; (4) UI dépôt/retrait FUSD côté client (tab Épargne)
+⬜ Comptabilité d'attribution : la pool USDG Kamino levier et le backing FUSD doivent utiliser des RÉSERVES DIFFÉRENTES dans l'obligation custodiale (les dépôts sont filtrables par réserve — même obligation OK, même réserve INTERDIT). Choix des réserves = config ops au moment de l'activation. Harvest floor à soustraire de la part FUSD (tables ledger post-restauration DB)
 ⬜ Tests end-to-end (bloqués par la restauration DB au 1er janvier pour la partie ledger)

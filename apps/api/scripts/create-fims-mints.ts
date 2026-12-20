@@ -146,11 +146,12 @@ async function createMint(name: string, symbol: string, supplyTo?: bigint): Prom
   return mint.address
 }
 
-const fimsEur = await createMint('FiMs Euro', 'EURF')
-const fimsUsd = await createMint('FiMs USD', 'USDF')
+// Only FUSD is created: the EUR épargne product is non-custodial jlEURC —
+// no wrapped EUR mint is needed. The 'FiMs USD Share' name reflects the
+// appreciating-share design (backing-per-share conversion).
+const fimsUsd = await createMint('FiMs USD Share', 'FUSD')
 
 console.log('\n# env')
-console.log(`FIMS_EURO_MINT=${fimsEur}`)
 console.log(`FIMS_USD_MINT=${fimsUsd}`)
 
 if (testBacking) {

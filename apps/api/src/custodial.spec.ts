@@ -55,7 +55,7 @@ describe('custodial', () => {
 
     it('should pin the mainnet backing mints when no override is set', async () => {
       // ARRANGE
-      expect.assertions(5)
+      expect.assertions(6)
       vi.stubEnv('FIMS_EURO_MINT', EURO_PRODUCT_MINT)
       vi.stubEnv('FIMS_USD_MINT', USD_PRODUCT_MINT)
       const { wrappedProductConfig } = await loadCustodial()
@@ -68,11 +68,13 @@ describe('custodial', () => {
       expect(result).toEqual({
         backingMint: EURC_MINT,
         mint: EURO_PRODUCT_MINT,
+        rateSource: 'index',
         symbol: 'EURF',
         units: 1_000_000n,
       })
       expect(result2?.backingMint).toBe(USDG_MINT)
-      expect(result2?.symbol).toBe('USDF')
+      expect(result2?.rateSource).toBe('computed')
+      expect(result2?.symbol).toBe('FUSD')
       expect(result?.mint).toBe(EURO_PRODUCT_MINT)
       expect(result?.units).toBe(1_000_000n)
     })

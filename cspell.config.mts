@@ -50,6 +50,12 @@ const config: CSpellSettings = {
   useGitignore: true,
   words: [
     'mutualized',
+    'FUSD',
+    'misprice',
+    'mispricing',
+    'kget',
+    'carvable',
+    'undercount',
     'épargne',
     'Mseurs',
     'supabase',

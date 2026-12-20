@@ -9,6 +9,8 @@ import type { Db } from './db/service.js'
 //   token EUR = Jupiter usdPrice / usdPerEur
 //   EURC = 1 exactly
 //   FSOL = JUPSOL's price, FLiP = JLP's price (the Sheet's proxy rule)
+//   FUSD = computed backing-per-share (USDG) × USDG's EUR price — the share
+//     token has no market; its value IS the backing composition
 // FiMs has no market price: its NAV still comes from the main Sheet — the
 // last remaining Sheet dependency. If that read fails, every other token
 // still updates and FiMs keeps its previous value.
@@ -64,11 +66,13 @@ const usdPrice = (entry: JupiterPriceEntry | undefined): null | number => {
 // Pure pricing/update math, unit-tested without network or database. Jupiter
 // omits mints it cannot price; every skip keeps the previous database value.
 export function computeTokenPriceUpdates({
+  fusdBackingPerShare = null,
   jupiter,
   now,
   rows,
   sheetFimsValue,
 }: {
+  fusdBackingPerShare?: null | number
   jupiter: JupiterPricePayload
   now: Date
   rows: TokenPriceRow[]
@@ -90,6 +94,16 @@ export function computeTokenPriceUpdates({
       source = 'sheet-nav'
       valueEur = sheetFimsValue !== null && sheetFimsValue > 0 ? sheetFimsValue : null
       if (valueEur === null) skipped.push('FiMs: Sheet NAV unavailable')
+    } else if (row.symbol === 'FUSD') {
+      // The share token's EUR value is backing-per-share (USDG terms, exact
+      // chain read) times the backing token's market price. No liquidity
+      // floor: the share is not market-traded, its depth IS the backing.
+      source = 'backing-rate'
+      const usdgUsd = usdPrice(jupiter['2u1tszSeqZ3qBWF3uNGPFc8TzMk2tdiwknnRMWGWjGWH'])
+      if (fusdBackingPerShare !== null && fusdBackingPerShare > 0 && usdgUsd !== null) {
+        valueEur = (fusdBackingPerShare * usdgUsd) / eurcUsd
+      }
+      if (valueEur === null) skipped.push('FUSD: backing rate or USDG price unavailable')
     } else if (row.symbol === 'EURC') {
       valueEur = 1
       liquidity = jupiter[EURC_MINT]?.liquidity ?? null
@@ -104,7 +118,7 @@ export function computeTokenPriceUpdates({
     }
 
     if (valueEur === null || !Number.isFinite(valueEur) || valueEur <= 0) continue
-    if (source !== 'sheet-nav' && (liquidity ?? 0) < TOKEN_PRICE_LIQUIDITY_FLOOR_USD) {
+    if (source !== 'sheet-nav' && source !== 'backing-rate' && (liquidity ?? 0) < TOKEN_PRICE_LIQUIDITY_FLOOR_USD) {
       skipped.push(`${row.symbol}: liquidity below $${TOKEN_PRICE_LIQUIDITY_FLOOR_USD}`)
       continue
     }
@@ -152,11 +166,28 @@ async function fetchSheetFimsValue(): Promise<null | number> {
   return Number.isFinite(value) && value > 0 ? value : null
 }
 
+// Live FUSD backing-per-share in USDG terms — null when the product is not
+// configured or the read fails, in which case FUSD simply keeps its previous
+// value like every other unpriced token.
+async function fetchFusdBackingPerShare(): Promise<null | number> {
+  try {
+    const { custodialAddress, wrappedProductConfig } = await import('./custodial.js')
+    const { backingComposition } = await import('./share-rate.js')
+    const config = wrappedProductConfig('fims-usd')
+    if (!config) return null
+    const composition = await backingComposition('fims-usd', config, await custodialAddress())
+    return Number(composition.rateScaled) / 1e9
+  } catch {
+    return null
+  }
+}
+
 export async function syncTokenPrices(
   db: Db,
   now = new Date(),
   fetchJupiter: (ids: string[]) => Promise<JupiterPricePayload> = fetchJupiterPrices,
   fetchFimsValue: () => Promise<null | number> = fetchSheetFimsValue,
+  fetchBackingRate: () => Promise<null | number> = fetchFusdBackingPerShare,
 ): Promise<{ skipped: string[]; updated: number }> {
   if (now.getTime() - lastAttemptAt < TOKEN_PRICE_SYNC_INTERVAL_MS) return { skipped: ['throttled'], updated: 0 }
   lastAttemptAt = now.getTime()
@@ -169,7 +200,10 @@ export async function syncTokenPrices(
   const jupiter = await fetchJupiter([...ids])
   // Sheet failure is non-fatal by design: FiMs simply keeps its old value.
   const sheetFimsValue = await fetchFimsValue().catch(() => null)
-  const computation = computeTokenPriceUpdates({ jupiter, now, rows, sheetFimsValue })
+  // The backing read is chain+API work — only worth it when a FUSD row
+  // actually exists in the tokens table.
+  const fusdBackingPerShare = rows.some((row) => row.symbol === 'FUSD') ? await fetchBackingRate() : null
+  const computation = computeTokenPriceUpdates({ fusdBackingPerShare, jupiter, now, rows, sheetFimsValue })
   if (computation.aborted) return { skipped: computation.skipped, updated: 0 }
 
   for (const update of computation.updates) {

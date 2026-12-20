@@ -291,14 +291,18 @@ export const wrappedDailyCap = (scope: 'global' | 'member') =>
 // Structural — satisfied by both the HTTP (NeonHttp) and the transaction
 // (Neon serverless) drizzle handles so the helper works inside and outside
 // withTransaction.
-interface SqlExecutor {
+export interface SqlExecutor {
   execute: (query: SQLWrapper) => Promise<{ rows: unknown[] }>
 }
+// Rows carrying a tontine carve are EXCLUDED: their amount is net-of-carve
+// while movement is the gross value, so the implied rate is inflated by up
+// to 1/(1−carveShare) — enough to trip the circuit breaker spuriously on
+// the very next conversion. Carve-free rows price exactly.
 export const lastImpliedWrappedPrice = async (db: SqlExecutor, symbol: string): Promise<number | undefined> =>
   (
     (
       await db.execute(
-        sql`SELECT ABS(movement / amount)::float AS p FROM transactions WHERE token = ${symbol} AND type IN ('deposit', 'withdrawal') AND amount <> 0 ORDER BY date DESC LIMIT 1`,
+        sql`SELECT ABS(movement / amount)::float AS p FROM transactions WHERE token = ${symbol} AND type IN ('deposit', 'withdrawal') AND amount <> 0 AND donation_amount IS NULL ORDER BY date DESC LIMIT 1`,
       )
     ).rows as { p: number }[]
   )[0]?.p

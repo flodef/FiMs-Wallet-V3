@@ -202,3 +202,71 @@ describe('compute-token-price-updates', () => {
     })
   })
 })
+
+describe('compute-token-price-updates FUSD rule', () => {
+  describe('expected behavior', () => {
+    it('should price FUSD as backing-per-share times the USDG EUR price', () => {
+      // ARRANGE
+      expect.assertions(1)
+      const rows = [row({ address: 'fusd-mint', symbol: 'FUSD', value: null })]
+      const jupiter = payload({
+        '2u1tszSeqZ3qBWF3uNGPFc8TzMk2tdiwknnRMWGWjGWH': { liquidity: 1_000_000, usdPrice: 1.0 },
+        [EURC]: { liquidity: 1_000_000, usdPrice: 1.25 },
+      })
+
+      // ACT — backingPerShare 1.12 USDG, USDG = $1, EURC = $1.25 → 1.12×1/1.25 = 0.896 EUR
+      const result = computeTokenPriceUpdates({
+        fusdBackingPerShare: 1.12,
+        jupiter,
+        now: NOW,
+        rows,
+        sheetFimsValue: null,
+      })
+
+      // ASSERT
+      expect(result.updates.find((u) => u.symbol === 'FUSD')?.value).toBeCloseTo(0.896)
+    })
+
+    it('should not apply the liquidity floor to the backing-rate source', () => {
+      // ARRANGE
+      expect.assertions(1)
+      const rows = [row({ address: 'fusd-mint', symbol: 'FUSD', value: null })]
+      const jupiter = payload({
+        '2u1tszSeqZ3qBWF3uNGPFc8TzMk2tdiwknnRMWGWjGWH': { liquidity: 1_000_000, usdPrice: 1.0 },
+        [EURC]: { liquidity: 1_000_000, usdPrice: 1.25 },
+      })
+
+      // ACT — the FUSD row itself has no Jupiter entry (liquidity null)
+      const result = computeTokenPriceUpdates({
+        fusdBackingPerShare: 1.0,
+        jupiter,
+        now: NOW,
+        rows,
+        sheetFimsValue: null,
+      })
+
+      // ASSERT
+      expect(result.updates.find((u) => u.symbol === 'FUSD')).toBeDefined()
+    })
+
+    it('should skip FUSD but keep other updates when the backing rate is unavailable', () => {
+      // ARRANGE
+      expect.assertions(2)
+      const rows = [row({ address: 'fusd-mint', symbol: 'FUSD', value: null }), row({ address: EURC, symbol: 'EURC' })]
+      const jupiter = payload({ [EURC]: { liquidity: 1_000_000, usdPrice: 1.25 } })
+
+      // ACT
+      const result = computeTokenPriceUpdates({
+        fusdBackingPerShare: null,
+        jupiter,
+        now: NOW,
+        rows,
+        sheetFimsValue: null,
+      })
+
+      // ASSERT
+      expect(result.updates.find((u) => u.symbol === 'FUSD')).toBeUndefined()
+      expect(result.updates.find((u) => u.symbol === 'EURC')).toBeDefined()
+    })
+  })
+})

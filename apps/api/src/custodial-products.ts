@@ -18,23 +18,39 @@ export interface WrappedProductConfig {
   symbol: string
   // All four tokens use 6 decimals.
   units: bigint
+  // Where the product/backing conversion rate comes from:
+  //   'index'    — the operator-maintained `tokens` table index (EURF).
+  //   'computed' — exact backing-per-share derived from chain state at
+  //                request time (FUSD: custody float + vault + Kamino
+  //                obligation position, over the on-chain supply). The
+  //                `tokens` row is then display-only (EUR valuation) and
+  //                never gates conversions.
+  rateSource: 'computed' | 'index'
 }
 
 export const PRODUCTS: Record<
   FimsWrappedProduct,
-  { backingEnv: string; backingFallback: string; mintEnv: string; symbol: string }
+  { backingEnv: string; backingFallback: string; mintEnv: string; rateSource: 'computed' | 'index'; symbol: string }
 > = {
   'fims-eur': {
     backingEnv: 'FIMS_EURO_BACKING_MINT',
     backingFallback: EURC_MINT,
     mintEnv: 'FIMS_EURO_MINT',
+    rateSource: 'index',
     symbol: 'EURF',
   },
+  // FUSD — the FiMs USD share token. Backing is placed in the custody
+  // wallet's own Kamino obligation (USDG reserve); the conversion rate is
+  // exact backing-per-share computed from chain state, so the token
+  // appreciates against USDG as the position yields. That appreciation is
+  // precisely what makes the member's gain visible — and carvable — at
+  // redeem time.
   'fims-usd': {
     backingEnv: 'FIMS_USD_BACKING_MINT',
     backingFallback: USDG_MINT,
     mintEnv: 'FIMS_USD_MINT',
-    symbol: 'USDF',
+    rateSource: 'computed',
+    symbol: 'FUSD',
   },
 }
 
@@ -45,6 +61,7 @@ export function wrappedProductConfig(product: FimsWrappedProduct): WrappedProduc
   return {
     backingMint: address(process.env[def.backingEnv] || def.backingFallback),
     mint: address(mint),
+    rateSource: def.rateSource,
     symbol: def.symbol,
     units: 1_000_000n,
   }

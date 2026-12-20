@@ -48,9 +48,10 @@ import {
   TOKEN_2022_PROGRAM_ADDRESS,
 } from '@solana-program/token-2022'
 import { envBigint } from './env.js'
+import { FIMS_TONTINE_ADDRESS } from './fims-constants.js'
 import { createBackendSigner } from './signer.js'
 import { rpcCall, rpcUrl, tokenBalance } from './solana-util.js'
-import { yieldConfigured, yieldInstructions, yieldPositionAta } from './yield-placement.js'
+import { yieldBackingUnits, yieldConfigured, yieldInstructions } from './yield-placement.js'
 
 // Mainnet backing mints. Overridable via env so devnet can point at test
 // mints created by scripts/create-fims-mints.ts.
@@ -496,18 +497,16 @@ export async function custodialBackingStatus(prices: Readonly<Record<string, num
     const { value: supply } = await rpcCall(() => rpc.getTokenSupply(config.mint).send())
     const float = await tokenBalanceOf(custodyAta)
     const vaultBalance = vaultAta ? await tokenBalanceOf(vaultAta).catch(() => 0n) : 0n
-    // Backing parked in the yield venue (jlEURC, Kamino collateral tokens)
-    // still backs the product — without it the monitor alerts "unbacked"
-    // whenever yield placement is active. The position token ≈ 1:1 backing
-    // (reads slightly less than the true total as it accrues — safe side).
+    // Backing parked in the yield venue still backs the product — without
+    // it the monitor alerts "unbacked" whenever yield placement is active.
+    // Kamino positions are valued obligation-aware in backing units; Jupiter
+    // Earn positions read the receipt token balance (slight undercount as
+    // the receipt appreciates — safe side).
     let yieldBalance = 0n
     let yieldUnreadable = false
-    const yieldAsset = process.env[`FIMS_${product === 'fims-eur' ? 'EUR' : 'USD'}_YIELD_ASSET`]
-    if (yieldAsset) {
+    if (yieldConfigured(product)) {
       try {
-        const yieldMint = address(yieldAsset)
-        const yieldProgram = await mintProgram(yieldMint)
-        yieldBalance = await tokenBalanceOf(await custodialAta(yieldMint, signer.address, yieldProgram))
+        yieldBalance = await yieldBackingUnits(product, signer.address)
       } catch {
         // An unreadable position counts as zero for health (alert side), but
         // is flagged so monitors can tell "RPC down" from "unbacked" (L-9).
@@ -516,12 +515,26 @@ export async function custodialBackingStatus(prices: Readonly<Record<string, num
     }
     const backingTotal = float + vaultBalance + yieldBalance
     const supplyUnits = BigInt(supply.amount)
+    // For computed-rate products the conversion rate is derived from the
+    // backing itself, so comparing backing against supply×rate is circular.
+    // The sound stateless invariant is PARITY: backing-per-share starts at
+    // exactly 1 and is structurally monotonic (fees accrue to the pool,
+    // yield accrues to the pool) — backing must cover the supply at par.
+    // Anything less means units in circulation the backing cannot honor:
+    // a leaked mint authority or a loss event. (A partial leak that keeps
+    // backing above par is caught by the ledger-level reconciliation, not
+    // this monitor.)
     const price = prices[config.symbol] ?? 0
     // Exact scaled arithmetic (L-8): Number(supply) loses digits beyond 2^53,
     // which could round `required` DOWN and report a false "healthy". Scale
     // the price to 1e9 and ceil-divide — always errs toward requiring MORE
     // backing, never less.
-    const required = price > 0 ? (supplyUnits * BigInt(Math.ceil(price * 1e9)) + 999_999_999n) / 1_000_000_000n : 0n
+    const required =
+      config.rateSource === 'computed'
+        ? supplyUnits
+        : price > 0
+          ? (supplyUnits * BigInt(Math.ceil(price * 1e9)) + 999_999_999n) / 1_000_000_000n
+          : 0n
     rows.push({
       backingTotal: backingTotal.toString(),
       float: float.toString(),
@@ -548,23 +561,33 @@ export async function redeemLiquidity(product: FimsWrappedProduct): Promise<bigi
   const backingCustodyAta = await custodialAta(config.backingMint, signer.address, backingProgram)
   let available = await tokenBalanceOf(backingCustodyAta)
   if (yieldConfigured(product)) {
-    const positionAta = await yieldPositionAta(product, signer.address).catch(() => null)
-    if (positionAta) available += await tokenBalanceOf(positionAta).catch(() => 0n)
+    available += await yieldBackingUnits(product, signer.address).catch(() => 0n)
   }
   return available
 }
 
-// Burn `productUnits` of the product token held by custody and return
-// `backingUnits` of backing to `owner` — creating their backing ATA when
-// needed. The product/backing rate is priced off-chain (tokens table).
+// Burn the net-of-carve share of `productUnits` of the product token held
+// by custody, route `carveUnits` to the tontine wallet in product units,
+// and return `backingUnits` of backing to `owner` — creating the member's
+// backing ATA when needed.
+//
+// The carve is the tontine share of the member's realized gain, enforced IN
+// CUSTODY: the server computed the exact cost basis from the ledger, so
+// client-side honesty is not required. The carve stays inside the system as
+// tontine-owned product units — the backing invariant (every unit in
+// circulation is backed) therefore holds at all times, tontine units
+// included.
 export async function custodialRedeem(
   product: FimsWrappedProduct,
   owner: Address,
   productUnits: bigint,
   backingUnits: bigint,
+  carveUnits = 0n,
 ): Promise<Signature> {
   const config = wrappedProductConfig(product)
   if (!config) throw new Error(`${product} mint is not configured`)
+  if (carveUnits < 0n || carveUnits > productUnits) throw new Error('carve units out of range')
+  const burnUnits = productUnits - carveUnits
   const signer = await custodialSigner()
   const backingProgram = await mintProgram(config.backingMint)
   const custodyAta = await custodialAta(config.mint, signer.address, TOKEN_2022_PROGRAM_ADDRESS)
@@ -588,32 +611,59 @@ export async function custodialRedeem(
     [custodyAta, productUnits],
     [backingCustodyAta, backingUnits],
   ])
-  return sendCustodialTransaction(
-    [
+  const instructions: Instruction[] = []
+  if (burnUnits > 0n) {
+    instructions.push(
       getBurnInstruction(
-        { account: custodyAta, amount: productUnits, authority: signer, mint: config.mint },
+        { account: custodyAta, amount: burnUnits, authority: signer, mint: config.mint },
         { programAddress: TOKEN_2022_PROGRAM_ADDRESS },
       ),
-      ...withdrawIxs,
+    )
+  }
+  if (carveUnits > 0n) {
+    const tontine = address(FIMS_TONTINE_ADDRESS)
+    const tontineAta = await custodialAta(config.mint, tontine, TOKEN_2022_PROGRAM_ADDRESS)
+    instructions.push(
       getCreateAssociatedTokenIdempotentInstruction({
-        ata: destinationAta,
-        mint: config.backingMint,
-        owner,
+        ata: tontineAta,
+        mint: config.mint,
+        owner: tontine,
         payer: signer,
-        tokenProgram: backingProgram,
+        tokenProgram: TOKEN_2022_PROGRAM_ADDRESS,
       }),
       getTransferCheckedInstruction(
         {
-          amount: backingUnits,
+          amount: carveUnits,
           authority: signer,
           decimals: 6,
-          destination: destinationAta,
-          mint: config.backingMint,
-          source: backingCustodyAta,
+          destination: tontineAta,
+          mint: config.mint,
+          source: custodyAta,
         },
-        { programAddress: backingProgram },
+        { programAddress: TOKEN_2022_PROGRAM_ADDRESS },
       ),
-    ],
-    { maxDebits: debits },
+    )
+  }
+  instructions.push(
+    ...withdrawIxs,
+    getCreateAssociatedTokenIdempotentInstruction({
+      ata: destinationAta,
+      mint: config.backingMint,
+      owner,
+      payer: signer,
+      tokenProgram: backingProgram,
+    }),
+    getTransferCheckedInstruction(
+      {
+        amount: backingUnits,
+        authority: signer,
+        decimals: 6,
+        destination: destinationAta,
+        mint: config.backingMint,
+        source: backingCustodyAta,
+      },
+      { programAddress: backingProgram },
+    ),
   )
+  return sendCustodialTransaction(instructions, { maxDebits: debits })
 }
