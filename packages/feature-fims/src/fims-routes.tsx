@@ -9,6 +9,7 @@ import { useSnsResolveDomain } from './data-access/use-sns-domain.tsx'
 import { FIMS_AUDIT_URL, FIMS_TREASURY_ADDRESS, FIMS_TREASURY_DOMAIN } from './fims-constants.ts'
 import { FimsFeatureAdmin } from './fims-feature-admin.tsx'
 import { FimsFeatureCommunity } from './fims-feature-community.tsx'
+import { FimsFeatureEarn } from './fims-feature-earn.tsx'
 import { FimsFeatureLearn } from './fims-feature-learn.tsx'
 import { FimsFeatureMeetings } from './fims-feature-meetings.tsx'
 import { FimsFeatureMember } from './fims-feature-member.tsx'
@@ -41,6 +42,11 @@ export default function FimsRoutes() {
             element: <FimsFeatureSwap account={account} />,
             label: t(($) => $.tabSwap),
             path: 'swap',
+          },
+          {
+            element: <FimsFeatureEarn account={account} />,
+            label: t(($) => $.tabEarn),
+            path: 'earn',
           },
           {
             element: <FimsFeatureCommunity />,

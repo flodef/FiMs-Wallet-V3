@@ -58,7 +58,7 @@ const JUPITER_API = 'https://api.jup.ag'
 // transaction is simulated to cap what can leave the wallet AND what must
 // come back. A tampered or malicious Jupiter response is rejected instead
 // of being signed blindly.
-function useSignAndSendTransaction({ account, network }: { account: Account; network: Network }) {
+export function useSignAndSendTransaction({ account, network }: { account: Account; network: Network }) {
   const client = useSolanaClient({ network })
   const accountSecretKey = useAccountSecretKey()
   const queryClient = useQueryClient()

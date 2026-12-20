@@ -139,6 +139,11 @@ const KNOWN_PROGRAMS: Record<string, string> = {
   '675kPX9MHTjS2zt1qfr1NYHuzeLXfQM9H24wFSUt1Mp8': 'Raydium',
   JUP4Fb2cqiRUcaTHdrPC8h2gNsA2ETXiPDD33WcGuTW: 'Jupiter',
   JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZoi5QNyVTaV4: 'Jupiter',
+  // Lending venues: depositing stablecoins into them IS economically a swap
+  // (stable out, yield token in) — tagging the tx SWAP lets the cost-basis
+  // reconstruction price the yield-token leg instead of dropping it.
+  jup3YeL8QhtSx1e253b2FDvsMNC87fDrgQZivbrndc9: 'Jupiter Lend',
+  KLend2g3cP87fffoy8q1mQqGKjrxjC8boSyAYavgmjD: 'Kamino',
 }
 
 interface BalanceDelta {

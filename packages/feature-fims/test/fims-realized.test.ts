@@ -1,6 +1,6 @@
 import type { ChainTransaction } from '@workspace/feature-portfolio/data-access/chain-api'
 import type { FimsLedgerRow } from '@workspace/feature-portfolio/data-access/chain-pnl'
-import { MINT_EURC, MINT_USDC, NATIVE_MINT } from '@workspace/solana-client/constants'
+import { MINT_EURC, MINT_USDC, MINT_USDG, NATIVE_MINT } from '@workspace/solana-client/constants'
 import { describe, expect, it } from 'vitest'
 import { computeFimsCostBasisEur, computeFimsRealizedCarve, computeFimsSendSplit } from '../src/fims-realized.ts'
 
@@ -303,6 +303,77 @@ describe('compute-fims-cost-basis-eur', () => {
       // ASSERT — 111.111 carved units × 9 EUR/unit ≈ 100 EUR.
       expect(result.get(FIMS_MINT)).toBeCloseTo(8)
       expect((Number(carve) / 1_000_000) * 9).toBeCloseTo(100, 0)
+    })
+
+    it('should price USDG at par like the other USD stables', () => {
+      // ARRANGE — USDG is a fiat stable: par basis, never a gain reservoir.
+      expect.assertions(1)
+
+      // ACT
+      const result = computeFimsCostBasisEur({ chainTxs: [], ledgerRows: [], mintBySymbol, usdPerEur: 1.25 })
+
+      // ASSERT
+      expect(result.get(MINT_USDG)).toBeCloseTo(0.8)
+    })
+
+    it('should price a yield token bought by a lending deposit', () => {
+      // ARRANGE — the épargne deposit: 100 EURC leave for 94.9 jlEURC in a
+      // SWAP-tagged tx (the lend program ran). EURC counts 1.125 USD/unit.
+      expect.assertions(1)
+      const deposit = chainSwap({
+        inAmount: 94.9,
+        inMint: 'jlEURC-mint',
+        outAmount: 100,
+        outMint: MINT_EURC,
+      })
+
+      // ACT
+      const result = computeFimsCostBasisEur({ chainTxs: [deposit], ledgerRows: [], mintBySymbol, usdPerEur: 1.125 })
+
+      // ASSERT — 100 EURC at par = 100 EUR of cost over 94.9 units.
+      expect(result.get('jlEURC-mint')).toBeCloseTo(100 / 94.9)
+    })
+
+    it('should carve only the yield on a full épargne exit', () => {
+      // ARRANGE — deposited 100 EURC for 94.9 jlEURC, then the position
+      // appreciates: exit price 1.10 EUR/unit while basis stays 1.0537.
+      expect.assertions(2)
+      const deposit = chainSwap({
+        inAmount: 94.9,
+        inMint: 'jlEURC-mint',
+        outAmount: 100,
+        outMint: MINT_EURC,
+      })
+      const result = computeFimsCostBasisEur({ chainTxs: [deposit], ledgerRows: [], mintBySymbol, usdPerEur: 1.125 })
+
+      // ACT — carve on sending the whole position at the appreciated price.
+      const carve = computeFimsRealizedCarve({
+        amount: 94_900_000n,
+        avgBuyEur: result.get('jlEURC-mint'),
+        priceEur: 1.1,
+        tontineRate: RATE,
+      })
+
+      // ASSERT — gain fraction (1.1 − 1.0537)/1.1 ≈ 4.2%, carve ≈ 10% of that.
+      expect(result.get('jlEURC-mint')).toBeCloseTo(1.0537, 3)
+      expect(Number(carve) / 1e6).toBeCloseTo((94.9 * 0.1 * (1.1 - 100 / 94.9)) / 1.1, 2)
+    })
+
+    it('should not price a yield token whose deposit is not tagged a swap', () => {
+      // ARRANGE — the SAME legs but the tx was tagged TRANSFER (no known
+      // program): no cost basis is fabricated, the token stays null-basis.
+      expect.assertions(1)
+      const deposit = {
+        ...chainSwap({ inAmount: 94.9, inMint: 'jlEURC-mint', outAmount: 100, outMint: MINT_EURC }),
+        type: 'TRANSFER',
+      }
+
+      // ACT
+      const result = computeFimsCostBasisEur({ chainTxs: [deposit], ledgerRows: [], mintBySymbol, usdPerEur: 1.125 })
+
+      // ASSERT — null basis: the carve treats the whole value as gain rather
+      // than guess a cost (fail closed).
+      expect(result.get('jlEURC-mint')).toBeNull()
     })
 
     it('should fold a ledger SOL row and chain SOL under one key', () => {

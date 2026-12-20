@@ -10,6 +10,10 @@ type Inspection = Awaited<ReturnType<typeof inspectWireTransaction>>
 const JUPITER_AGGREGATOR_V6 = 'JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZoi5QNyVTaV4'
 const JUPITER_TRIGGER = 'jupoNjAxXgZ4rjzxzPMP4oxduvQsQtZzyknqvzCNrNu'
 const JUPITER_TRIGGER_V2 = 'j1o2qRpjcyUwEvwtcfhEQefh773ZgjxcVRry7LDqg5X'
+// Jupiter Lend (Earn) — the épargne deposit/withdraw instructions invoke it
+// directly. The outflow budgets below are still the real guard: the venue can
+// only take what the member entered, and the yield tokens must come back.
+const JUPITER_LEND = 'jup3YeL8QhtSx1e253b2FDvsMNC87fDrgQZivbrndc9'
 
 const SYSTEM_PROGRAM = '11111111111111111111111111111111'
 const TOKEN_PROGRAM = 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA'
@@ -30,6 +34,7 @@ const ALLOWED_PROGRAM_IDS = new Set<string>([
   JUPITER_AGGREGATOR_V6,
   JUPITER_TRIGGER,
   JUPITER_TRIGGER_V2,
+  JUPITER_LEND,
   FIMS_STRATEGY_PROGRAM,
 ])
 

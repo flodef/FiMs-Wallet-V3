@@ -5,7 +5,15 @@ import {
   type FimsLedgerRow,
   type TokenFlow,
 } from '@workspace/feature-portfolio/data-access/chain-pnl'
-import { MINT_EURC, MINT_PYUSD, MINT_USDC, MINT_USDS, MINT_USDT, NATIVE_MINT } from '@workspace/solana-client/constants'
+import {
+  MINT_EURC,
+  MINT_PYUSD,
+  MINT_USDC,
+  MINT_USDG,
+  MINT_USDS,
+  MINT_USDT,
+  NATIVE_MINT,
+} from '@workspace/solana-client/constants'
 
 // ─── Realized-gain tontine ─────────────────────────────────────────────────
 // A member owes `tontineRate` of the gain REALIZED by each outgoing operation
@@ -66,7 +74,7 @@ export function computeFimsCostBasisEur({
   // overrides exact ledger rows too: a member depositing EURC into FiMs has
   // NOT realized a gain, and the exit-side gain belongs to the asset sold.
   if (usdPerEur > 0) {
-    for (const mint of [MINT_USDC, MINT_USDT, MINT_PYUSD, MINT_USDS]) {
+    for (const mint of [MINT_USDC, MINT_USDT, MINT_PYUSD, MINT_USDS, MINT_USDG]) {
       basis.set(fimsBasisKey(mint), 1 / usdPerEur)
     }
   }

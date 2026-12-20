@@ -50,6 +50,7 @@ const config: CSpellSettings = {
   useGitignore: true,
   words: [
     'mutualized',
+    'épargne',
     'Mseurs',
     'supabase',
     'HMAC',
