@@ -17,7 +17,7 @@ l'architecture de garde, la migration serait indolore pour les membres.
 | Quoi | Détenteur | Qui peut agir |
 |---|---|---|
 | Stables/tokens du membre | wallet du membre | le membre |
-| Positions levier (collatéral JLP/JupSOL, dette USDT, dépôt USDG Kamino) | comptes au nom de la clé custodiale | la clé custodiale uniquement — jamais le membre |
+| Positions levier (collatéral JLP/JupSOL, dette USDC, dépôt USDG Kamino) | comptes au nom de la clé custodiale | la clé custodiale uniquement — jamais le membre |
 | FSOL/FLiP | wallet du membre | le membre (actif au porteur) |
 | Autorité de mint FSOL/FLiP | clé custodiale (séparée de la clé de positions à terme) | la garde |
 | Profits harvestés | adresse opérateur configurable | l'opérateur |
@@ -51,10 +51,48 @@ le justifiera.
   tontine de 10% du gain réalisé s'applique comme toute opération sortante
   (`computeFimsRealizedCarve`, en nature sur le mint envoyé).
 
+## Pivot produits stables : fin des mints customs EURF/USDF (décision user 2026-12-21)
+
+Les produits stables n'utilisent **plus de tokens wrappés custodiaux** — les membres
+détiennent directement les tokens de dépôt standards des protocoles :
+
+- **jlEURC** (`GcV9tEj62VncGithz4o4N9x6HWXARxuRgEAYk9zahNA8`) — dépôt EURC sur Jupiter Lend, remplace EURF
+- **jlUSDG** (`9fvHrYNw1A8Evpcj7X2yy4k4fT7nNHcA9L6UsamNHAif`) — dépôt USDG sur Jupiter Lend, remplace USDF
+
+Faits vérifiés on-chain au 2026-12-21 :
+
+- L'agrégateur Jupiter route les swaps EURC→jlEURC et USDG→jlUSDG via la venue
+  « Jupiter Lend Earn » avec **price impact 0** — l'aller-retour 100 EURC → jlEURC
+  → EURC rend 100.000002 EURC. Entrée et sortie = swaps ordinaires dans le wallet.
+- Jupiter price API couvre les deux tokens (jlEURC $1.124, jlUSDG $1.086 — le
+  yield s'accumule dans le prix), liquidité $3-4M chacun, au-dessus du floor du
+  price-sync.
+- Conséquence clé : **la machinerie carve tontine 10% + frais opératoires
+  s'applique automatiquement** — elle est générique à tous les mints et ride déjà
+  sur chaque swap/transfert du wallet (`computeFimsRealizedCarve`, cost basis
+  reconstruit on-chain peu importe où l'entrée a eu lieu). Zéro code custodial.
+
+Ce que ça élimine : clé custodiale de mint EURF/USDF, backing verification,
+double-RPC deposit checking, invariant de backing, migration d'authorities — tout
+ce qui devait être restauré dans Vercel. Le code wrapped (`custodial.ts` endpoints
+deposit/redeem/backing) devient dormant — la machinerie guard/signer est réutilisée
+par l'exécuteur levier, les endpoints produits wrapped sont candidats à suppression.
+
+Le trade-off honnête : le carve n'est plus enforceable custodialement — un membre
+qui sortirait ses jl-tokens hors du wallet échapperait au carve. C'est la même
+limite honnêteté que tout enforcement client-side, et le cost basis on-chain
+rattrape les entrées hors-wallet dès que la sortie passe par le wallet. Accepté
+par le user au prix de la simplicité.
+
+Reste à faire côté produits stables : insérer jlEURC/jlUSDG dans la table `tokens`
+(post-restauration DB) pour le price-sync, vérifier l'affichage wallet.
+
 ## Les deux boucles (ségrégation par produit)
 
-- **FSOL** : collatéral JupSOL sur Jupiter Lend → borrow USDT → swap USDG → dépôt Kamino.
-- **FLiP** : collatéral JLP sur Jupiter Lend → borrow USDT → swap USDG → dépôt Kamino.
+- **FSOL** : collatéral JupSOL sur Jupiter Lend (vault 13) → borrow USDC → swap USDG → dépôt Kamino.
+- **FLiP** : collatéral JLP sur Jupiter Lend (vault 8) → borrow USDC → swap USDG → dépôt Kamino.
+
+Dette USDC et non USDT (décision user 2026-12-21) : liquidité d'emprunt bien plus profonde sur les vaults USDC (32M vs 3.4M borrowable au 2026-12-21), pas d'exposition USDT. Les positions sont matchées par collatéral **et** mint de dette — une position dans un autre vault (USDT, USDG, JupUSD…) n'est JAMAIS une position du loop et n'est pas touchée.
 
 Positions séparées par vault (ségrégation native du côté borrow). Le dépôt Kamino
 est mutualisé dans une obligation — l'attribution par produit est comptabilisée en
@@ -161,7 +199,7 @@ par wallet, il suffit de substituer la clé custodiale :
 ⬜ Séparation clé mint / clé positions
 ✅ Vérification on-chain : FSOL = wallet perso admin (SPL legacy), FLiP = vanity FiMsy… (T22) — migration des authorities = étape ops signée par le user, à faire avant le go-live
 ✅ Exécuteur keeper : transactions complètes par step pré-construites par les providers (pattern Dashboard éprouvé), chaque tx passant par assertCustodySimulation avant envoi ; ExactIn partout (jamais ExactOut), repay résiduel absorbé par la passe suivante
-⬜ Ops CRITIQUE : CUSTODIAL_KEYPAIR (et FIMS_EURO_MINT/FIMS_USD_MINT) ABSENTS des env Vercel prod — constaté au smoke test keeper-run 2026-12-21 (erreur "CUSTODIAL_KEYPAIR is not configured" en runtime). Restauration d'env incomplète après la remigration Railway→Vercel. Sans elles aucune opération custodiale ne tourne. La clé est aux mains du user (autorité de mint des produits wrapped) — restauration = étape ops signée par le user.
+⬜ Ops CRITIQUE : clé custodiale ABSENTE des env Vercel prod — constaté au smoke test keeper-run 2026-12-21 (erreur "CUSTODIAL_KEYPAIR is not configured" en runtime). Suite au pivot jlEURC/jlUSDG, FIMS_EURO_MINT/FIMS_USD_MINT ne sont plus nécessaires (mints abandonnés) — il faut UNE clé custodiale pour le système levier : positions + mint FSOL/FLiP après migration des authorities. Création/restauration = étape ops signée par le user.
 ✅ Smoke test shadow validé en lecture mainnet (wallet Dashboard, positions réelles) : chaîne lecture→décision→plan correcte — position JLP vault 50 à LTV 63.7% correctement détectée au-dessus du trigger 60% avec plan repay séquencé (withdraw 16.3k USDG → swap ExactIn → repay ~16.1k USD), position JupSOL vault 52 correctement "within band"
 ⬜ Ops : ajouter JUPITER_API_KEY aux env Vercel du wallet — la clé dans pass fims/jupiter-api-key semble PÉRIMÉE (403 au 2026-12-20), en regénérer une sur le portal Jupiter ou copier celle du Dashboard
 ⬜ Comptabilité d'attribution : la pool USDG Kamino est PARTAGÉE avec le backing fims-usd — le harvest floor doit soustraire la part fims-usd (tables ledger post-restauration DB)

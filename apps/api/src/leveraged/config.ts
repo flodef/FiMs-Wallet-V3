@@ -18,6 +18,12 @@ export interface LeveragedProductConfig {
   collateralDecimals: number
   // Jupiter Lend supply symbol used to match positions of this product.
   lendSupplySymbol: 'JLP' | 'JupSOL'
+  // Debt side of the loop — pinned to USDC (user decision: deeper borrow
+  // liquidity than USDG vaults, no USDT exposure). The vault ids are the
+  // canonical (collateral, USDC) Jupiter Lend vaults; positions in any other
+  // debt token are NOT loop positions and must never be touched.
+  debtMint: string
+  lendVaultId: number
   // Wrapped token decimals (both legacy mints use 9).
   wrappedDecimals: number
 }
@@ -26,7 +32,7 @@ export const FSOL_MINT = '6hoGUYo5VengrsRtyyvs2y7KPf4mwWdv7V8C7GJg6Uy'
 export const FLIP_MINT = 'FLiPpMfKenthVe7XHAE41msm5t63R5EwpUi5Swo5qjpN'
 export const JUPSOL_MINT = 'jupSoLaHXQiZZTSfEWMTRRgpnyFm8f6sZdosWBjx93v'
 export const JLP_MINT = '27G8MtK7VtTcCHkpASjSDdkWWYfoqT6ggEuKidVJidD4'
-export const USDT_MINT = 'Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB'
+export const USDC_MINT = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v'
 export const USDG_MINT = '2u1tszSeqZ3qBWF3uNGPFc8TzMk2tdiwknnRMWGWjGWH'
 
 export const LEVERAGED_PRODUCTS: Record<LeveragedProduct, LeveragedProductConfig> = {
@@ -34,7 +40,9 @@ export const LEVERAGED_PRODUCTS: Record<LeveragedProduct, LeveragedProductConfig
     collateralDecimals: 6,
     collateralMint: JLP_MINT,
     collateralSymbol: 'JLP',
+    debtMint: USDC_MINT,
     lendSupplySymbol: 'JLP',
+    lendVaultId: 8,
     mint: FLIP_MINT,
     symbol: 'FLiP',
     wrappedDecimals: 9,
@@ -43,7 +51,9 @@ export const LEVERAGED_PRODUCTS: Record<LeveragedProduct, LeveragedProductConfig
     collateralDecimals: 9,
     collateralMint: JUPSOL_MINT,
     collateralSymbol: 'JupSOL',
+    debtMint: USDC_MINT,
     lendSupplySymbol: 'JupSOL',
+    lendVaultId: 13,
     mint: FSOL_MINT,
     symbol: 'FSOL',
     wrappedDecimals: 9,

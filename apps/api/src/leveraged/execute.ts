@@ -25,7 +25,7 @@ import {
 import { assertCustodySimulation, custodialSigner, sendCustodialTransaction } from '../custodial.js'
 import { rpcCall, rpcUrl } from '../solana-util.js'
 import { asInstructionList, assertSafeYieldInstructions, toInstruction } from '../yield-placement.js'
-import { USDG_MINT, USDT_MINT } from './config.js'
+import { USDC_MINT, USDG_MINT } from './config.js'
 import type { LeverageExecutionPlan, LeverageStep } from './plan.js'
 import type { LendPositionSnapshot } from './positions.js'
 
@@ -263,7 +263,7 @@ export async function executeLeveragePlan(
         signature = await signAndSendProviderTransaction(tx)
       } else if (step.type === 'swap') {
         if (!step.swapAmountUnits || !step.swapPair) throw new Error('swap step missing amount or pair')
-        const [inputMint, outputMint] = step.swapPair === 'usdt-usdg' ? [USDT_MINT, USDG_MINT] : [USDG_MINT, USDT_MINT]
+        const [inputMint, outputMint] = step.swapPair === 'usdc-usdg' ? [USDC_MINT, USDG_MINT] : [USDG_MINT, USDC_MINT]
         const amountRaw = BigInt(Math.floor(step.swapAmountUnits * 1e6))
         const tx = await buildSwapTransaction({
           amountRaw,

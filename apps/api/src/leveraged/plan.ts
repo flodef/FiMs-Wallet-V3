@@ -25,7 +25,7 @@ export interface LeverageStep {
   collateralDeltaUnits?: number
   // swap: pair direction and the exact-out (repay path) or exact-in (borrow
   // path) amount in token units.
-  swapPair?: 'usdt-usdg' | 'usdg-usdt'
+  swapPair?: 'usdc-usdg' | 'usdg-usdc'
   swapMode?: 'ExactIn' | 'ExactOut'
   swapAmountUnits?: number
   // kamino: amount in USDG units.
@@ -45,7 +45,7 @@ export interface RepayPlanInput {
   // the health decision.
   repayUsd: number
   debtPriceUsd: number
-  // USDT already sitting in custody — repays consume it before any swap.
+  // USDC already sitting in custody — repays consume it before any swap.
   custodyDebtTokenUnits: number
   // USDG liquidity available in the Kamino leg, units.
   kaminoUsdgUnits: number
@@ -97,7 +97,7 @@ export function planRepay(input: RepayPlanInput): LeverageExecutionPlan {
       label: 'swap all the withdrawn USDG → debt units (ExactIn — undershoot is fine, the next pass completes)',
       swapAmountUnits: withdrawUsd,
       swapMode: 'ExactIn',
-      swapPair: 'usdg-usdt',
+      swapPair: 'usdg-usdc',
       type: 'swap',
     })
   }
@@ -152,7 +152,7 @@ export function planBorrow(input: BorrowPlanInput): LeverageExecutionPlan {
         label: 'swap all borrowed units → USDG',
         swapAmountUnits: borrowUnits,
         swapMode: 'ExactIn',
-        swapPair: 'usdt-usdg',
+        swapPair: 'usdc-usdg',
         type: 'swap',
       },
       {

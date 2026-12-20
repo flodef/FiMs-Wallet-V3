@@ -88,7 +88,7 @@ export interface KeeperDeps {
   positions: typeof fetchLendPositions
   kamino: typeof fetchKaminoUsdg
   vaultParams: typeof fetchVaultParams
-  // Custody debt-token balance — injectable because reading it is an RPC
+  // Custody balance of the debt token (USDC) — injectable because reading it is an RPC
   // concern the orchestrator should not own.
   custodyDebtBalance: (mint: string) => Promise<number>
 }

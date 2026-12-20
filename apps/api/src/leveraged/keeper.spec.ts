@@ -9,7 +9,7 @@ function position(overrides: Partial<LendPositionSnapshot> = {}): LendPositionSn
     debtDecimals: 6,
     debtMint: 'Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB',
     debtPriceUsd: 1,
-    debtSymbol: 'USDT',
+    debtSymbol: 'USDC',
     debtUnits: 5_000,
     debtUsd: 5_000,
     liquidationThreshold: 0.75,
@@ -29,7 +29,7 @@ function deps(overrides: Partial<KeeperDeps> = {}): KeeperDeps {
     vaultParams: async () => ({
       borrowableRaw: 1_000_000_000_000n,
       borrowDecimals: 6,
-      borrowSymbol: 'USDT',
+      borrowSymbol: 'USDC',
       collateralFactor: 0.8,
       liquidationThreshold: 0.75,
       minimumBorrowRaw: 10_000_000n, // 10 units at 6 decimals
