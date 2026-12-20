@@ -23,6 +23,7 @@ import { getFimsTransactionType } from './fims-transaction-type.ts'
 import { groupFimsTransactions } from './fims-tx-groups.ts'
 import { FimsUiAddressBook } from './fims-ui-address-book.tsx'
 import { FimsUiCurrencySelect } from './fims-ui-currency-select.tsx'
+import { FimsUiLeveragedRedeem } from './fims-ui-leveraged-redeem.tsx'
 import { FimsUiMemberClaim } from './fims-ui-member-claim.tsx'
 import { FimsUiMemberDirectory } from './fims-ui-member-directory.tsx'
 import { FimsUiMemberSummary } from './fims-ui-member-summary.tsx'
@@ -142,6 +143,8 @@ export function FimsFeatureMember({ account }: { account: Account }) {
           </p>
         </UiCard>
       ) : null}
+
+      <FimsUiLeveragedRedeem account={account} />
 
       <FimsUiRebalance account={account} member={member} positions={positions} />
 

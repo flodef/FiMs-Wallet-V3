@@ -52,7 +52,7 @@ export interface FimsWrappedResult {
   transactions: unknown[]
 }
 
-async function compileWire({
+export async function compileWire({
   client,
   instructions,
   payer,
@@ -80,7 +80,7 @@ async function compileWire({
 // confirmation the leg can still be merely confirmed, so the first post can
 // race finality. Retry the (idempotent) verification call a handful of
 // times: the server deduplicates by signature, so a retried post is free.
-async function postWhenFinalized<T>(post: () => Promise<T>, attempts = 8): Promise<T> {
+export async function postWhenFinalized<T>(post: () => Promise<T>, attempts = 8): Promise<T> {
   let lastError: unknown
   for (let i = 0; i < attempts; i++) {
     try {
@@ -95,6 +95,13 @@ async function postWhenFinalized<T>(post: () => Promise<T>, attempts = 8): Promi
     }
   }
   throw lastError
+}
+
+// A liquidity-short redeem is registered in the awaiting_liquidity queue and
+// the endpoint answers 503 with a "queued" reason — a terminal pending state
+// for the member, not a failure. The keeper settles the queue automatically.
+export function isQueuedRedeemError(error: unknown): boolean {
+  return error instanceof FimsApiError && error.status === 503 && /queued/i.test(error.message)
 }
 
 function useFimsWrappedTransfer({ account, network }: { account: Account; network: Network }) {

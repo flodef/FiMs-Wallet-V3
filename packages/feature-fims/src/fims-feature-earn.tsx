@@ -12,7 +12,12 @@ import { useFimsMember, useFimsTokens } from './data-access/use-fims.tsx'
 import { useFimsCurrency } from './data-access/use-fims-currency.tsx'
 import { useFimsEarnDeposit, useFimsEarnPool, useFimsEarnWithdraw } from './data-access/use-fims-earn.tsx'
 import { useFimsRealized } from './data-access/use-fims-realized.tsx'
-import { useFimsWrappedConfig, useFimsWrappedDeposit, useFimsWrappedRedeem } from './data-access/use-fims-wrapped.tsx'
+import {
+  isQueuedRedeemError,
+  useFimsWrappedConfig,
+  useFimsWrappedDeposit,
+  useFimsWrappedRedeem,
+} from './data-access/use-fims-wrapped.tsx'
 import { earnDepositShares, earnWithdrawAssets, FIMS_EARN_PRODUCTS, type FimsEarnProduct } from './fims-earn.ts'
 import { getFimsPlatformFeeBps, getFimsTontineRate } from './fims-fee-config.ts'
 import { computeFimsSendSplit, fimsBasisKey } from './fims-realized.ts'
@@ -147,7 +152,7 @@ function FimsFusdCard({ account }: { account: Account }) {
     } catch (error) {
       // A liquidity-queued redeem is a terminal answer, not a failure —
       // surface it as state, everything else as a toast.
-      if (error instanceof Error && /queued/i.test(error.message)) {
+      if (isQueuedRedeemError(error)) {
         setSettled('queued')
       } else {
         toastError(error)
