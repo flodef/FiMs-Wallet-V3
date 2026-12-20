@@ -648,4 +648,19 @@ export class FimsApi extends HttpApiGroup.make('Fims')
       .addSuccess(LeveragedKeeperRunReport)
       .addError(AuthUnauthorized, { status: 401 })
       .addError(ChainUnavailable, { status: 503 }),
+  )
+  .add(
+    // Member-facing FSOL/FLiP redeem: verify the return transfer, carve the
+    // tontine share in custody, burn and deliver collateral 1:1 — instant
+    // when the float covers it, queued otherwise.
+    HttpApiEndpoint.post('leveragedRedeem', '/fims/leveraged/redeem')
+      .annotate(OpenApi.Summary, 'Verify a FSOL/FLiP return, carve the tontine share, burn and deliver collateral')
+      .setPayload(WrappedTxBody)
+      .addSuccess(WrappedResult)
+      .addError(AuthUnauthorized, { status: 401 })
+      .addError(AuthForbidden, { status: 403 })
+      .addError(BadRequest, { status: 400 })
+      .addError(CustodialUnavailable, { status: 503 })
+      .addError(DatabaseError, { status: 500 })
+      .addError(DatabaseNotConfigured, { status: 503 }),
   ) {}

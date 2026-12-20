@@ -193,8 +193,8 @@ par wallet, il suffit de substituer la clé custodiale :
 ✅ Design ratifié (ownership, calibration, harvest, multisig écarté)
 ✅ Fondation : config produits FSOL/FLiP + lecture positions custodiales + santé/LTV (+ endpoint monitor /fims/leveraged/status, DB-free)
 ✅ Boucle d'inventaire : passe keeper complète lecture→décision→plan→exécution (execute.ts : operate-instructions Jupiter REST + swap /swap/v2 + simulation guard + signature custodiale, steps Kamino via yield-placement), endpoint POST /fims/leveraged/keeper-run — shadow par défaut, FIMS_LEVERAGE_EXECUTE=1 pour activer
-⬜ Déposit/redeem members : extension produits wrapped + carve tontine au redeem
-⬜ Keeper deleverage automatique + heartbeat + watchdog externe
+✅ Redeem membre FSOL/FLiP : pipeline complet (redeem-core pur testé, settlement custodial burn+carve+collatéral en une tx, endpoint POST /fims/leveraged/redeem avec state machine wrapped_claims réutilisée, file awaiting_liquidity, settlement keeper lazy-keeper avec unwind proportionnel — carve tontine enforced custodialement au settlement, cost basis exact ledger, in-kind en unités produit vers la tontine). Entry (deposit/mint) volontairement PAS encore construit : les entrées exigent la boucle d'inventaire active — exit-first est le bon ordre de risque
+⬜ Keeper deleverage automatique + heartbeat + watchdog externe — NOTE: le settlement des redeems queued tourne dans lazy-keeper housekeeping (activity-driven + hourly cron floor, Neon-conscient), PAS dans le keeper-run DB-free
 ⬜ Harvest sweep + transparence backing-status
 ⬜ Séparation clé mint / clé positions
 ✅ Vérification on-chain : FSOL = wallet perso admin (SPL legacy), FLiP = vanity FiMsy… (T22) — migration des authorities = étape ops signée par le user, à faire avant le go-live

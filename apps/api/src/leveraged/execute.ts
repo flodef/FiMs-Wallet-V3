@@ -250,12 +250,16 @@ export async function executeLeveragePlan(
       let signature: string
 
       if (step.type === 'lend-operate') {
-        if (!step.debtDeltaUsd) throw new Error('operate step without debt delta — collateral ops not implemented yet')
-        const debtRaw = usdToDebtRaw(Math.abs(step.debtDeltaUsd), position.debtPriceUsd, position.debtDecimals)
+        if (!step.debtDeltaUsd && !step.collateralDeltaUnits) throw new Error('operate step without any delta')
+        const debtRaw = step.debtDeltaUsd
+          ? usdToDebtRaw(Math.abs(step.debtDeltaUsd), position.debtPriceUsd, position.debtDecimals)
+          : 0n
+        const collateralUnits = step.collateralDeltaUnits ?? 0
+        const collateralRaw = BigInt(Math.floor(Math.abs(collateralUnits) * 10 ** position.collateralDecimals))
         const tx = await buildOperateTransaction({
-          colAmountRaw: 0n,
-          // positive = borrow, negative = repay
-          debtAmountRaw: step.debtDeltaUsd > 0 ? debtRaw : -debtRaw,
+          // positive = deposit collateral / borrow, negative = withdraw / repay
+          colAmountRaw: collateralUnits >= 0 ? collateralRaw : -collateralRaw,
+          debtAmountRaw: (step.debtDeltaUsd ?? 0) >= 0 ? debtRaw : -debtRaw,
           positionId: position.positionId,
           signer: owner,
           vaultId: position.vaultId,

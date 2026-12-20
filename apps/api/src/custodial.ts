@@ -316,7 +316,7 @@ export async function sendCustodialTransaction(
 // once per process so ATAs and instructions target the right program —
 // including devnet backing overrides.
 const mintProgramCache = new Map<string, Address>()
-async function mintProgram(mint: Address): Promise<Address> {
+export async function mintProgram(mint: Address): Promise<Address> {
   const cached = mintProgramCache.get(mint)
   if (cached) return cached
   const rpc = createSolanaRpc(rpcUrl())
@@ -327,7 +327,7 @@ async function mintProgram(mint: Address): Promise<Address> {
   return program
 }
 
-const ata = async (mint: Address, owner: Address, tokenProgram?: Address) =>
+export const custodialAta = async (mint: Address, owner: Address, tokenProgram?: Address) =>
   (
     await findAssociatedTokenPda({
       mint,
@@ -348,12 +348,12 @@ export async function custodialMint(
   const config = wrappedProductConfig(product)
   if (!config) throw new Error(`${product} mint is not configured`)
   const signer = await custodialSigner()
-  const destinationAta = await ata(config.mint, owner)
+  const destinationAta = await custodialAta(config.mint, owner)
   const depositIxs = await yieldInstructions(product, 'deposit', config, signer.address, backingUnits)
   const debits = new Map<Address, bigint>()
   if (depositIxs.length > 0) {
     const backingProgram = await mintProgram(config.backingMint)
-    debits.set(await ata(config.backingMint, signer.address, backingProgram), backingUnits)
+    debits.set(await custodialAta(config.backingMint, signer.address, backingProgram), backingUnits)
   }
   const signature = await sendCustodialTransaction(
     [
@@ -435,10 +435,10 @@ export async function custodialSweep(product: FimsWrappedProduct): Promise<{
   if (!config || !vault) return { product, signature: null, swept: 0n }
   const signer = await custodialSigner()
   const backingProgram = await mintProgram(config.backingMint)
-  const custodyAta = await ata(config.backingMint, signer.address, backingProgram)
+  const custodyAta = await custodialAta(config.backingMint, signer.address, backingProgram)
   const amount = sweepAmount(await tokenBalanceOf(custodyAta), floatTarget(product))
   if (amount === 0n) return { product, signature: null, swept: 0n }
-  const vaultAta = await ata(config.backingMint, vault, backingProgram)
+  const vaultAta = await custodialAta(config.backingMint, vault, backingProgram)
   const signature = await sendCustodialTransaction(
     [
       getCreateAssociatedTokenIdempotentInstruction({
@@ -491,8 +491,8 @@ export async function custodialBackingStatus(prices: Readonly<Record<string, num
     const config = wrappedProductConfig(product)
     if (!config) continue
     const backingProgram = await mintProgram(config.backingMint)
-    const custodyAta = await ata(config.backingMint, signer.address, backingProgram)
-    const vaultAta = vault ? await ata(config.backingMint, vault, backingProgram) : null
+    const custodyAta = await custodialAta(config.backingMint, signer.address, backingProgram)
+    const vaultAta = vault ? await custodialAta(config.backingMint, vault, backingProgram) : null
     const { value: supply } = await rpcCall(() => rpc.getTokenSupply(config.mint).send())
     const float = await tokenBalanceOf(custodyAta)
     const vaultBalance = vaultAta ? await tokenBalanceOf(vaultAta).catch(() => 0n) : 0n
@@ -507,7 +507,7 @@ export async function custodialBackingStatus(prices: Readonly<Record<string, num
       try {
         const yieldMint = address(yieldAsset)
         const yieldProgram = await mintProgram(yieldMint)
-        yieldBalance = await tokenBalanceOf(await ata(yieldMint, signer.address, yieldProgram))
+        yieldBalance = await tokenBalanceOf(await custodialAta(yieldMint, signer.address, yieldProgram))
       } catch {
         // An unreadable position counts as zero for health (alert side), but
         // is flagged so monitors can tell "RPC down" from "unbacked" (L-9).
@@ -545,7 +545,7 @@ export async function redeemLiquidity(product: FimsWrappedProduct): Promise<bigi
   if (!config) throw new Error(`${product} mint is not configured`)
   const signer = await custodialSigner()
   const backingProgram = await mintProgram(config.backingMint)
-  const backingCustodyAta = await ata(config.backingMint, signer.address, backingProgram)
+  const backingCustodyAta = await custodialAta(config.backingMint, signer.address, backingProgram)
   let available = await tokenBalanceOf(backingCustodyAta)
   if (yieldConfigured(product)) {
     const positionAta = await yieldPositionAta(product, signer.address).catch(() => null)
@@ -567,9 +567,9 @@ export async function custodialRedeem(
   if (!config) throw new Error(`${product} mint is not configured`)
   const signer = await custodialSigner()
   const backingProgram = await mintProgram(config.backingMint)
-  const custodyAta = await ata(config.mint, signer.address, TOKEN_2022_PROGRAM_ADDRESS)
-  const backingCustodyAta = await ata(config.backingMint, signer.address, backingProgram)
-  const destinationAta = await ata(config.backingMint, owner, backingProgram)
+  const custodyAta = await custodialAta(config.mint, signer.address, TOKEN_2022_PROGRAM_ADDRESS)
+  const backingCustodyAta = await custodialAta(config.backingMint, signer.address, backingProgram)
+  const destinationAta = await custodialAta(config.backingMint, owner, backingProgram)
   // With a yield venue configured, the withdraw instructions inside the
   // transaction pull `backingUnits` into the float first — the float alone
   // does not need to cover the redeem (audit M-4). Without a venue the

@@ -5,6 +5,7 @@ import type { LendPositionSnapshot } from './positions.js'
 
 function position(overrides: Partial<LendPositionSnapshot> = {}): LendPositionSnapshot {
   return {
+    collateralDecimals: 6,
     collateralUsd: 10_000,
     debtDecimals: 6,
     debtMint: 'Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB',

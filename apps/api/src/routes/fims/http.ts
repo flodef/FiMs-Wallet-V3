@@ -41,6 +41,7 @@ import {
   handleUpdateTransaction,
   handleUserHistoric,
 } from './handlers/ledger.js'
+import { handleLeveragedRedeem } from './handlers/leveraged.js'
 import {
   handleCreateMeeting,
   handleDeleteMeeting,
@@ -124,6 +125,7 @@ export const HttpFimsLive = HttpApiBuilder.group(Api, 'Fims', (handlers) =>
       .handle('custodialBackingStatus', handleCustodialBackingStatus)
       .handle('leveragedStatus', handleLeveragedStatus)
       .handle('leveragedKeeperRun', handleLeveragedKeeperRun)
+      .handle('leveragedRedeem', handleLeveragedRedeem)
       .handle('custodialSweep', handleCustodialSweep),
   ),
 ).pipe(Layer.provide([DatabaseService.Default]))

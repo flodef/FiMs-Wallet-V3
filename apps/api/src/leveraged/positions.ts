@@ -24,6 +24,7 @@ export interface LendPositionSnapshot {
   positionId: number
   // Supply amount in collateral token units (JLP/JupSOL).
   supplyUnits: number
+  collateralDecimals: number
   // Collateral value in USD as priced by the indexer.
   collateralUsd: number
   // Debt in debt-token units (USDC), its USD value, and the unit price.
@@ -94,6 +95,7 @@ export async function fetchLendPositions(owner: string): Promise<LendPositionSna
     const debtUsd = debtUnits * Number(borrow.price ?? 1)
 
     out.push({
+      collateralDecimals: Number(supply.decimals ?? config.collateralDecimals),
       collateralUsd,
       debtDecimals: Number(borrow.decimals ?? 6),
       debtMint: String(borrow.address ?? ''),

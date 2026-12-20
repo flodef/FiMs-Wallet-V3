@@ -2,6 +2,7 @@ import { neon } from '@neondatabase/serverless'
 import { drizzle } from 'drizzle-orm/neon-http'
 import * as schema from './db/schema.js'
 import type { Db } from './db/service.js'
+import { settleQueuedLeveragedRedeems } from './leveraged/settle-queued.js'
 import { syncUserHistoric } from './member-stats.js'
 import { syncPrices } from './price-sync.js'
 import { runStrategyPass } from './strategy-delegate.js'
@@ -32,12 +33,18 @@ export const LAZY_KEEPER_INTERVAL_MS = 10 * 60 * 1000
  *  traffic (cron-job.org, Helius) must not trigger the very passes it schedules. */
 const EXCLUDED_PREFIXES = ['/fims/strategy/', '/fims/custodial/', '/fims/chain/webhook'] as const
 
+// Automated leveraged endpoints (cron-job.org traffic) must not trigger the
+// housekeeping they would themselves schedule — but /fims/leveraged/redeem
+// IS a member operation and must keep counting as activity.
+const EXCLUDED_EXACT = new Set(['/fims/leveraged/keeper-run', '/fims/leveraged/status'])
+
 /** A request counts as member activity when it succeeded — auth probes and
  *  bot noise (401/404/429) never trigger a pass. */
 export function isMemberActivity(method: string, pathname: string, status: number): boolean {
   if (method !== 'GET' && method !== 'POST') return false
   if (status < 200 || status >= 400) return false
   if (!pathname.startsWith('/fims/') && !pathname.startsWith('/media/')) return false
+  if (EXCLUDED_EXACT.has(pathname)) return false
   return !EXCLUDED_PREFIXES.some((prefix) => pathname.startsWith(prefix))
 }
 
@@ -48,6 +55,7 @@ export async function runHousekeepingTasks(db: Db, log: (msg: string) => void = 
   const failed: string[] = []
   const tasks: [string, () => Promise<unknown>][] = [
     ['redeems', () => processQueuedRedeems(db)],
+    ['leveraged-redeems', () => settleQueuedLeveragedRedeems(db)],
     ['tontine', () => reconcileTontineDonations(db)],
     ['prices', () => syncPrices(db)],
     ['token-prices', () => syncTokenPrices(db)],

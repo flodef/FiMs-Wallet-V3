@@ -8,6 +8,14 @@ vi.mock('./tontine-reconcile.js', () => ({
   reconcileTontineDonations: vi.fn(async () => ({ recorded: 0, scanned: 0 })),
 }))
 vi.mock('./wrapped-reconcile.js', () => ({ processQueuedRedeems: vi.fn(async () => ({ attempted: 0, settled: 0 })) }))
+vi.mock('./leveraged/settle-queued.js', () => ({
+  settleQueuedLeveragedRedeems: vi.fn(async () => ({
+    claimsScanned: 0,
+    settled: [],
+    unwindAttempted: [],
+    unwindSkipped: [],
+  })),
+}))
 
 import type { Db } from './db/service.js'
 import {
@@ -17,6 +25,7 @@ import {
   runHousekeepingTasks,
   runLazyKeeperPass,
 } from './lazy-keeper.js'
+import { settleQueuedLeveragedRedeems } from './leveraged/settle-queued.js'
 import { syncUserHistoric } from './member-stats.js'
 import { syncPrices } from './price-sync.js'
 import { runStrategyPass } from './strategy-delegate.js'
@@ -52,17 +61,23 @@ describe('isMemberActivity', () => {
   describe('unexpected behavior', () => {
     it('should not count automated keeper, monitor and webhook traffic', () => {
       // ARRANGE
-      expect.assertions(3)
+      expect.assertions(6)
 
       // ACT
       const result = isMemberActivity('POST', '/fims/strategy/delegate-run', 200)
       const result1 = isMemberActivity('GET', '/fims/strategy/status', 200)
       const result2 = isMemberActivity('POST', '/fims/chain/webhook', 200)
+      const result3 = isMemberActivity('POST', '/fims/leveraged/keeper-run', 200)
+      const result4 = isMemberActivity('GET', '/fims/leveraged/status', 200)
+      const result5 = isMemberActivity('POST', '/fims/leveraged/redeem', 200)
 
       // ASSERT
       expect(result).toBe(false)
       expect(result1).toBe(false)
       expect(result2).toBe(false)
+      expect(result3).toBe(false)
+      expect(result4).toBe(false)
+      expect(result5).toBe(true)
     })
 
     it('should not count failed responses, other methods or foreign paths', () => {
@@ -88,7 +103,7 @@ describe('runLazyKeeperPass', () => {
   describe('expected behavior', () => {
     it('should run the strategy pass then every housekeeping task', async () => {
       // ARRANGE
-      expect.assertions(7)
+      expect.assertions(8)
 
       // ACT
       const result = await runLazyKeeperPass(db)
@@ -97,6 +112,7 @@ describe('runLazyKeeperPass', () => {
       expect(result).toBe('done')
       expect(runStrategyPass).toHaveBeenCalledTimes(1)
       expect(processQueuedRedeems).toHaveBeenCalledTimes(1)
+      expect(settleQueuedLeveragedRedeems).toHaveBeenCalledTimes(1)
       expect(reconcileTontineDonations).toHaveBeenCalledTimes(1)
       expect(syncPrices).toHaveBeenCalledTimes(1)
       expect(syncTokenPrices).toHaveBeenCalledTimes(1)
