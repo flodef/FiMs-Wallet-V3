@@ -51,6 +51,9 @@ const config: CSpellSettings = {
   words: [
     'mutualized',
     'FUSD',
+    'custodially',
+    'Fusd',
+    'unfinalized',
     'misprice',
     'mispricing',
     'kget',

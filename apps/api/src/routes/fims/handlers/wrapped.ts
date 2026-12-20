@@ -10,6 +10,7 @@ import {
   productForBackingMint,
   productForWrappedMint,
   redeemLiquidity,
+  type WrappedProductConfig,
   wrappedProductConfig,
 } from '../../../custodial.js'
 import { transactions, users, wrappedClaims } from '../../../db/schema.js'
@@ -17,7 +18,7 @@ import { withDb, withTransaction } from '../../../db/service.js'
 import { getFimsFeeRate } from '../../../fee-config.js'
 import { leveragedCarveRaw, leveragedCostBasisEur } from '../../../leveraged/redeem-core.js'
 import { requireNotDemo, verifyWalletRequest } from '../../../services/auth/service.js'
-import { backingUnitsForRedeem, productUnitsForDeposit } from '../../../share-rate.js'
+import { backingComposition, backingUnitsForRedeem, productUnitsForDeposit } from '../../../share-rate.js'
 import { fetchDonationTransaction } from '../../../solana-rpc.js'
 import { formatTokenUnits } from '../../../solana-util.js'
 import { priceWrappedLeg } from '../../../wrapped-pricing.js'
@@ -41,26 +42,55 @@ class WrappedClaimInFlight extends Error {}
 
 const TONTINE_RATE = 0.1
 
+// The config endpoint is public — the composition read costs RPC + Kamino
+// API calls, so it is cached process-wide for 30s. The rate drifts at yield
+// speed (per-day, not per-second): half a minute of staleness is dust, and
+// conversions never use this display copy anyway.
+const COMPOSITION_CACHE_MS = 30_000
+const compositionCache = new Map<string, { at: number; rate: null | number }>()
+
+async function displayRate(
+  product: FimsWrappedProduct,
+  config: WrappedProductConfig,
+  custody: string,
+): Promise<null | number> {
+  const cached = compositionCache.get(product)
+  if (cached && Date.now() - cached.at < COMPOSITION_CACHE_MS) return cached.rate
+  let rate: null | number = null
+  try {
+    const composition = await backingComposition(product, config, solAddress(custody))
+    rate = Number(composition.rateScaled) / 1e9
+  } catch {
+    rate = null
+  }
+  compositionCache.set(product, { at: Date.now(), rate })
+  return rate
+}
+
 export const handleWrappedConfig = () =>
   Effect.gen(function* () {
     const custody = yield* Effect.tryPromise({
       catch: () => null,
       try: () => custodialAddress(),
     }).pipe(Effect.orElseSucceed(() => null))
-    const products = (['fims-eur', 'fims-usd'] as const).flatMap((id) => {
-      const config = wrappedProductConfig(id)
-      return config
-        ? [
-            {
-              backingMint: `${config.backingMint}`,
-              id,
-              mint: `${config.mint}`,
-              symbol: config.symbol,
-            },
-          ]
-        : []
-    })
-    return { custody, products }
+    const products = yield* Effect.promise(() =>
+      Promise.all(
+        (['fims-eur', 'fims-usd'] as const).map(async (id) => {
+          const config = wrappedProductConfig(id)
+          if (!config) return null
+          const backingPerShare =
+            config.rateSource === 'computed' && custody ? await displayRate(id, config, `${custody}`) : null
+          return {
+            backingMint: `${config.backingMint}`,
+            backingPerShare,
+            id,
+            mint: `${config.mint}`,
+            symbol: config.symbol,
+          }
+        }),
+      ),
+    )
+    return { custody, products: products.flatMap((product) => (product ? [product] : [])) }
   })
 
 export const handleWrappedDeposit = ({ payload }: { payload: Schema.Schema.Type<typeof WrappedTxBody> }) =>

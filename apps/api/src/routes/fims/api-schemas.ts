@@ -556,6 +556,11 @@ export class Session extends Schema.Class<Session>('Session')({
 
 export class WrappedProduct extends Schema.Class<WrappedProduct>('WrappedProduct')({
   backingMint: Schema.String,
+  // Live backing-per-share conversion rate in backing units (1 FUSD = rate
+  // USDG), when the product prices off the chain composition — null for
+  // index-priced products or while the composition is unreadable. Display
+  // only: conversions are priced server-side at settlement time.
+  backingPerShare: Schema.NullOr(Schema.Number),
   id: Schema.String,
   mint: Schema.String,
   symbol: Schema.String,
