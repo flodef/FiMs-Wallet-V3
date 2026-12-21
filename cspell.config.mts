@@ -148,6 +148,7 @@ const config: CSpellSettings = {
     'topup',
     'EURC',
     'fims',
+    'fimsy',
     'FSOL',
     'USDG',
     'USDS',
