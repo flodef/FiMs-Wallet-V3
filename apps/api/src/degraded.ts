@@ -43,8 +43,16 @@ const INFRA_PATTERNS = [
 ]
 
 export function isInfraDbError(cause: unknown): boolean {
-  const text = String(cause instanceof Error ? cause.message : cause).toLowerCase()
-  return INFRA_PATTERNS.some((pattern) => text.includes(pattern))
+  // Drizzle wraps driver failures in a generic "Failed query" Error — the
+  // infrastructure signature (Neon quota, socket, timeout) only appears
+  // deeper in the cause chain, so walk it with a depth cap.
+  let current = cause
+  for (let depth = 0; current && depth < 6; depth++) {
+    const text = String(current instanceof Error ? current.message : current).toLowerCase()
+    if (INFRA_PATTERNS.some((pattern) => text.includes(pattern))) return true
+    current = current instanceof Error ? (current as { cause?: unknown }).cause : undefined
+  }
+  return false
 }
 
 /** Runs `fallback` only when `effect` fails with an infrastructure database
