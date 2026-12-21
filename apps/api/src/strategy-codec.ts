@@ -30,6 +30,10 @@ export function encodeBase58(bytes: Uint8Array): string {
     if (byte !== 0) break
     out += '1'
   }
+  // Base58 encodes leading zero BYTES as leading '1's, but the numeric zero
+  // itself contributes no extra digit — 32 zero bytes are the 32-character
+  // system program id, not 33 characters.
+  if (digits.every((digit) => digit === 0)) return out
   return (
     out +
     digits
@@ -109,6 +113,9 @@ export interface StrategyConfigParsed {
   collateralMint: Address
   borrowMint: Address
   stableMint: Address
+  kaminoProgram: Address
+  kaminoMarket: Address
+  kaminoReserve: Address
   shareMint: Address
   maxDebt: bigint
 }
@@ -116,7 +123,14 @@ export interface StrategyConfigParsed {
 export interface MintPairParsed {
   from: Address
   to: Address
+  fromDecimals: number
+  toDecimals: number
   maxDeviationBps: number
+  dailyCap: bigint
+}
+
+export interface TokenCapParsed {
+  mint: Address
   dailyCap: bigint
 }
 
@@ -128,6 +142,78 @@ export interface StrategyStateParsed {
   memberWhitelist: Address[]
   strategies: StrategyConfigParsed[]
   mintPairs: MintPairParsed[]
+  tokenCaps: TokenCapParsed[]
+  strategyDebt: bigint[]
+  pendingTotal: bigint[]
+  pendingEta: bigint | null
+  proposedAdmin: Address | null
+}
+
+function readStrategyConfig(r: Reader): StrategyConfigParsed {
+  const vaultId = r.u64()
+  const positionId = r.u32()
+  const vaultsProgram = encodeBase58(r.pubkey()) as Address
+  const positionNftMint = encodeBase58(r.pubkey()) as Address
+  const collateralMint = encodeBase58(r.pubkey()) as Address
+  const borrowMint = encodeBase58(r.pubkey()) as Address
+  const stableMint = encodeBase58(r.pubkey()) as Address
+  const kaminoProgram = encodeBase58(r.pubkey()) as Address
+  const kaminoMarket = encodeBase58(r.pubkey()) as Address
+  const kaminoReserve = encodeBase58(r.pubkey()) as Address
+  const shareMint = encodeBase58(r.pubkey()) as Address
+  const maxDebt = r.u64()
+  return {
+    borrowMint,
+    collateralMint,
+    kaminoMarket,
+    kaminoProgram,
+    kaminoReserve,
+    maxDebt,
+    positionId,
+    positionNftMint,
+    shareMint,
+    stableMint,
+    vaultId,
+    vaultsProgram,
+  }
+}
+
+function readMintPair(r: Reader): MintPairParsed {
+  const from = encodeBase58(r.pubkey()) as Address
+  const to = encodeBase58(r.pubkey()) as Address
+  const fromDecimals = r.u8()
+  const toDecimals = r.u8()
+  const maxDeviationBps = r.u16()
+  const dailyCap = r.u64()
+  return { dailyCap, from, fromDecimals, maxDeviationBps, to, toDecimals }
+}
+
+function readTokenCap(r: Reader): TokenCapParsed {
+  const mint = encodeBase58(r.pubkey()) as Address
+  const dailyCap = r.u64()
+  return { dailyCap, mint }
+}
+
+// Read and discard a pending ConfigChange. Keeping this a real decoder (not
+// a fixed-size skip) is what lets proposed_admin be reached after the enum.
+function readConfigChange(r: Reader): void {
+  const variant = r.u8()
+  if (variant === 0 || variant === 1) {
+    r.vec(() => r.pubkey())
+  } else if (variant === 2 || variant === 3 || variant === 7 || variant === 9) {
+    r.pubkey()
+  } else if (variant === 4) {
+    r.u64()
+    r.u64()
+  } else if (variant === 5) {
+    r.vec(() => readStrategyConfig(r))
+  } else if (variant === 6) {
+    r.vec(() => readMintPair(r))
+  } else if (variant === 8) {
+    r.vec(() => readTokenCap(r))
+  } else {
+    throw new Error(`unknown config change variant ${variant}`)
+  }
 }
 
 export function parseStrategyState(data: Uint8Array): StrategyStateParsed {
@@ -140,49 +226,58 @@ export function parseStrategyState(data: Uint8Array): StrategyStateParsed {
   r.vec(() => r.pubkey()) // allowed_programs
   const memberWhitelist = r.vec(() => encodeBase58(r.pubkey()) as Address)
   // NB: reads must stay in Rust field order — never sort these keys.
-  const strategies = r.vec(() => {
-    const vaultId = r.u64()
-    const positionId = r.u32()
-    const vaultsProgram = encodeBase58(r.pubkey()) as Address
-    const positionNftMint = encodeBase58(r.pubkey()) as Address
-    const collateralMint = encodeBase58(r.pubkey()) as Address
-    const borrowMint = encodeBase58(r.pubkey()) as Address
-    const stableMint = encodeBase58(r.pubkey()) as Address
-    const shareMint = encodeBase58(r.pubkey()) as Address
-    const maxDebt = r.u64()
-    return {
-      borrowMint,
-      collateralMint,
-      maxDebt,
-      positionId,
-      positionNftMint,
-      shareMint,
-      stableMint,
-      vaultId,
-      vaultsProgram,
-    }
-  })
-  const mintPairs = r.vec(() => {
-    const from = encodeBase58(r.pubkey()) as Address
-    const to = encodeBase58(r.pubkey()) as Address
-    const maxDeviationBps = r.u16()
-    const dailyCap = r.u64()
-    return { dailyCap, from, maxDeviationBps, to }
-  })
-  return { admin, delegate, memberWhitelist, mintPairs, paused, strategies, treasury }
+  const strategies = r.vec(() => readStrategyConfig(r))
+  const mintPairs = r.vec(() => readMintPair(r))
+  r.u64() // daily_cap_lamports
+  r.u64() // tx_cap_lamports
+  const tokenCaps = r.vec(() => readTokenCap(r))
+  const strategyDebt = Array.from({ length: 4 }, () => r.u64())
+  const pendingTotal = Array.from({ length: 4 }, () => r.u64())
+  for (let i = 0; i < 24; i++) r.u64() // spent_sol_hourly
+  r.vec(() => r.u64()) // spent_token_hourly
+  r.vec(() => r.u64()) // spent_swap_hourly
+  r.u64() // window_start_hour (positive i64 hours)
+  let pendingEta: bigint | null = null
+  if (r.u8() !== 0) {
+    pendingEta = r.u64()
+    readConfigChange(r)
+  }
+  const proposedAdmin = r.u8() !== 0 ? (encodeBase58(r.pubkey()) as Address) : null
+  return {
+    admin,
+    delegate,
+    memberWhitelist,
+    mintPairs,
+    paused,
+    pendingEta,
+    pendingTotal,
+    proposedAdmin,
+    strategies,
+    strategyDebt,
+    tokenCaps,
+    treasury,
+  }
 }
 
 export interface MemberDepositParsed {
   member: Address
   strategyIndex: number
   pending: bigint
+  collateralMint: Address
+  shareMint: Address
+  issued: bigint
 }
 
-// disc(8) | member(32) | strategy u8 | pending u64 | bump u8
+// disc(8) | member(32) | strategy u8 | pending u64 | collateral mint
+// | share mint | issued u64 | bump u8
 export function parseMemberDeposit(data: Uint8Array): MemberDepositParsed {
+  const view = new DataView(data.buffer, data.byteOffset)
   return {
+    collateralMint: encodeBase58(data.slice(49, 81)) as Address,
+    issued: view.getBigUint64(113, true),
     member: encodeBase58(data.slice(8, 40)) as Address,
-    pending: new DataView(data.buffer, data.byteOffset + 41).getBigUint64(0, true),
+    pending: view.getBigUint64(41, true),
+    shareMint: encodeBase58(data.slice(81, 113)) as Address,
     strategyIndex: data[40] ?? 0,
   }
 }

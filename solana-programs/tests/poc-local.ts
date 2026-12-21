@@ -16,6 +16,7 @@ import {
 
 const PROGRAM_ID = new PublicKey('AtmC4gPAEZ1r4fD698mDaCpGEC5WZN5f4z55zscsdVmS')
 const TOKEN_PROGRAM = new PublicKey('TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA')
+const TOKEN_2022_PROGRAM = new PublicKey('TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb')
 const ATA_PROGRAM = new PublicKey('ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL')
 const BPF_UPGRADEABLE = new PublicKey('BPFLoaderUpgradeab1e11111111111111111111111')
 const MINT_SIZE = 82
@@ -111,10 +112,14 @@ async function main() {
   const mintB = Keypair.fromSeed(createHash('sha256').update('fims-poc-mintB').digest())
   // mintC is NOT strategy-critical — sweepable (yield / airdropped token).
   const mintC = Keypair.fromSeed(createHash('sha256').update('fims-poc-mintC').digest())
+  const mintD = Keypair.fromSeed(createHash('sha256').update('fims-poc-mintD').digest())
   const vaultAtaA = ataOf(vaultPda, mintA.publicKey)
   const vaultAtaB = ataOf(vaultPda, mintB.publicKey)
   const vaultAtaC = ataOf(vaultPda, mintC.publicKey)
+  const vaultAtaD = ataOf(vaultPda, mintD.publicKey)
   const memberAtaA = ataOf(member.publicKey, mintA.publicKey)
+  const memberAtaB = ataOf(member.publicKey, mintB.publicKey)
+  const memberAtaD = ataOf(member.publicKey, mintD.publicKey)
   const member2AtaA = ataOf(member2.publicKey, mintA.publicKey)
   const member2AtaB = ataOf(member2.publicKey, mintB.publicKey)
   const treasuryAtaA = ataOf(payer.publicKey, mintA.publicKey) // treasury=payer
@@ -125,10 +130,11 @@ async function main() {
   // 1. initialize — restricted to the program upgrade authority --------------
   // InitializeArgs: admin, delegate, guardian, treasury, allowed_programs,
   // member_whitelist, strategies, allowed_mint_pairs, daily_cap, tx_cap,
-  // daily_token_cap
+  // token_caps
   const mintPair = Buffer.concat([
     mintA.publicKey.toBuffer(),
     mintB.publicKey.toBuffer(),
+    Buffer.from([6, 6]), // from/to decimals
     Buffer.from([244, 1]),
     u64(1_000_000_000n),
   ])
@@ -139,10 +145,13 @@ async function main() {
     u64(52n), // vault_id
     u32(0), // position_id
     mintA.publicKey.toBuffer(), // vaults_program (placeholder)
-    mintA.publicKey.toBuffer(), // position_nft_mint (placeholder)
+    guardian.publicKey.toBuffer(), // position_nft_mint (placeholder — never a real mint here)
     mintA.publicKey.toBuffer(), // collateral_mint = mintA
     mintB.publicKey.toBuffer(), // borrow_mint (placeholder)
     mintB.publicKey.toBuffer(), // stable_mint (placeholder)
+    PublicKey.default.toBuffer(), // kamino_program = no Kamino leg
+    PublicKey.default.toBuffer(), // kamino_market
+    PublicKey.default.toBuffer(), // kamino_reserve
     mintB.publicKey.toBuffer(), // share_mint = mintB
     u64(10_000_000_000n), // max_debt
   ])
@@ -159,7 +168,10 @@ async function main() {
     borshVec([mintPair]), // allowed_mint_pairs: A→B, 5% deviation bound + daily cap
     u64(2_000_000_000n), // daily cap 2 SOL
     u64(500_000_000n), // per-tx cap 0.5 SOL
-    u64(400_000_000n), // daily token cap 400 tokens (6 dec)
+    borshVec([
+      Buffer.concat([mintA.publicKey.toBuffer(), u64(400_000_000n)]),
+      Buffer.concat([mintC.publicKey.toBuffer(), u64(400_000_000n)]),
+    ]), // token caps: mintA + mintC only
   ])
   const alreadyInitialized = await conn.getAccountInfo(statePda)
   if (!alreadyInitialized) {
@@ -225,24 +237,40 @@ async function main() {
         ...mintIx(mintA),
         ...mintIx(mintB),
         ...mintIx(mintC),
+        ...mintIx(mintD),
       ],
-      [payer, mintA, mintB, mintC],
-      'create mints A/B/C',
+      [payer, mintA, mintB, mintC, mintD],
+      'create mints A/B/C/D',
     )
     await send(
       [
         createAtaIx(payer.publicKey, vaultAtaA, vaultPda, mintA.publicKey),
         createAtaIx(payer.publicKey, vaultAtaC, vaultPda, mintC.publicKey),
+        createAtaIx(payer.publicKey, vaultAtaD, vaultPda, mintD.publicKey),
         createAtaIx(payer.publicKey, treasuryAtaC, payer.publicKey, mintC.publicKey),
         createAtaIx(payer.publicKey, vaultAtaB, vaultPda, mintB.publicKey),
         createAtaIx(payer.publicKey, memberAtaA, member.publicKey, mintA.publicKey),
+      ],
+      [payer],
+      'create vault/member ATAs (part 1)',
+    )
+    await send(
+      [
+        createAtaIx(payer.publicKey, memberAtaB, member.publicKey, mintB.publicKey),
+        createAtaIx(payer.publicKey, memberAtaD, member.publicKey, mintD.publicKey),
         createAtaIx(payer.publicKey, member2AtaA, member2.publicKey, mintA.publicKey),
         // member2AtaB deliberately NOT created — deposit() must create the
         // member's share ATA idempotently (member pays its own rent).
         createAtaIx(payer.publicKey, treasuryAtaA, payer.publicKey, mintA.publicKey),
         createAtaIx(payer.publicKey, attackerAtaA, attacker.publicKey, mintA.publicKey),
         createAtaIx(payer.publicKey, attackerAtaB, attacker.publicKey, mintB.publicKey),
-        // 1000 mintA to vault + 200 mintA to member2 (deposit funds)
+      ],
+      [payer],
+      'create vault/member ATAs (part 2)',
+    )
+    await send(
+      [
+        // 1000 mintA to vault + 300 mintA to member2 (deposit/exit funds)
         // + 1000 mintB share supply to vault (stands in for the FSOL float)
         new TransactionInstruction({
           data: Buffer.concat([Buffer.from([7]), u64(1_000_000_000n)]),
@@ -254,7 +282,7 @@ async function main() {
           programId: TOKEN_PROGRAM,
         }),
         new TransactionInstruction({
-          data: Buffer.concat([Buffer.from([7]), u64(200_000_000n)]),
+          data: Buffer.concat([Buffer.from([7]), u64(300_000_000n)]),
           keys: [
             { isSigner: false, isWritable: true, pubkey: mintA.publicKey },
             { isSigner: false, isWritable: true, pubkey: member2AtaA },
@@ -281,9 +309,19 @@ async function main() {
           ],
           programId: TOKEN_PROGRAM,
         }),
+        // 100 mintD to vault — unrelated and deliberately not cap-configured
+        new TransactionInstruction({
+          data: Buffer.concat([Buffer.from([7]), u64(100_000_000n)]),
+          keys: [
+            { isSigner: false, isWritable: true, pubkey: mintD.publicKey },
+            { isSigner: false, isWritable: true, pubkey: vaultAtaD },
+            { isSigner: true, isWritable: false, pubkey: payer.publicKey },
+          ],
+          programId: TOKEN_PROGRAM,
+        }),
       ],
       [payer],
-      'create ATAs + fund vault mint balances',
+      'fund vault mint balances',
     )
     // member2 pays its own deposit tx fee + member_deposit PDA rent
     await send(
@@ -388,6 +426,30 @@ async function main() {
   await send([payoutTokenIx(memberAtaA, 100_000_000n)], [payer], 'payout_token 100 → member ATA')
   await trySend([payoutTokenIx(attackerAtaA, 100_000_000n)], [payer], 'payout_token → attacker ATA')
   await trySend([payoutTokenIx(memberAtaA, 500_000_000n)], [payer], 'payout_token over token cap')
+  const payoutTokenMintIx = (mint: PublicKey, source: PublicKey, dest: PublicKey, amount: bigint) =>
+    new TransactionInstruction({
+      data: Buffer.concat([disc('payout_token'), mint.toBuffer(), u64(amount)]),
+      keys: [
+        { isSigner: true, isWritable: false, pubkey: payer.publicKey },
+        { isSigner: false, isWritable: true, pubkey: statePda },
+        { isSigner: false, isWritable: true, pubkey: vaultPda },
+        { isSigner: false, isWritable: true, pubkey: source },
+        { isSigner: false, isWritable: true, pubkey: dest },
+        { isSigner: false, isWritable: false, pubkey: TOKEN_PROGRAM },
+        { isSigner: false, isWritable: false, pubkey: mint },
+      ],
+      programId: PROGRAM_ID,
+    })
+  await trySend(
+    [payoutTokenMintIx(mintB.publicKey, vaultAtaB, memberAtaB, 1_000_000n)],
+    [payer],
+    'payout_token share mint (never payable)',
+  )
+  await trySend(
+    [payoutTokenMintIx(mintD.publicKey, vaultAtaD, memberAtaD, 1_000_000n)],
+    [payer],
+    'payout_token mint without a cap entry',
+  )
 
   // 5. sweep → treasury only, yield mints only, token-cap bound --------------
   const sweepIx = (mint: PublicKey, source: PublicKey, dest: PublicKey, amount: bigint) =>
@@ -422,7 +484,7 @@ async function main() {
   )
   await trySend([sweepIx(mintC.publicKey, vaultAtaC, treasuryAtaC, 500_000_000n)], [payer], 'sweep over token cap')
 
-  // 5b. member deposit → issue_shares (1:1 guarantee, no whitelist needed) ----
+  // 5b. member deposit → issue_shares (collateral-denominated, no whitelist needed) ----
   // member2 is NOT in member_whitelist — deposit is permissionless and
   // issue_shares pays the depositor's own ATA derived from member_deposit.
   const member2DepositPda = PublicKey.findProgramAddressSync(
@@ -434,7 +496,7 @@ async function main() {
       data: Buffer.concat([disc('deposit'), Buffer.from([0]), u64(amount), u64(tip)]),
       keys: [
         { isSigner: true, isWritable: true, pubkey: member2.publicKey },
-        { isSigner: false, isWritable: false, pubkey: statePda },
+        { isSigner: false, isWritable: true, pubkey: statePda },
         { isSigner: false, isWritable: true, pubkey: member2AtaA },
         { isSigner: false, isWritable: true, pubkey: vaultPda },
         { isSigner: false, isWritable: true, pubkey: vaultAtaA },
@@ -466,13 +528,14 @@ async function main() {
       data: Buffer.concat([disc('issue_shares'), u64(amount)]),
       keys: [
         { isSigner: true, isWritable: false, pubkey: caller },
-        { isSigner: false, isWritable: false, pubkey: statePda },
+        { isSigner: false, isWritable: true, pubkey: statePda },
         { isSigner: false, isWritable: true, pubkey: vaultPda },
         { isSigner: false, isWritable: true, pubkey: depositPda },
         { isSigner: false, isWritable: true, pubkey: source },
         { isSigner: false, isWritable: true, pubkey: dest },
         { isSigner: false, isWritable: false, pubkey: TOKEN_PROGRAM },
         { isSigner: false, isWritable: false, pubkey: mintB.publicKey }, // share_mint
+        { isSigner: false, isWritable: false, pubkey: mintA.publicKey }, // collateral_mint
       ],
       programId: PROGRAM_ID,
     })
@@ -517,6 +580,70 @@ async function main() {
   await trySend([depositIx(1_000_000n, 20_000_000n)], [member2], 'deposit with tip over cap')
   await trySend([depositIx(1_000_000n, 100_000n)], [member2], 'deposit with tip under min (free-riding)')
 
+  const pauseIxForMemberExit = (caller: PublicKey, paused: boolean) =>
+    new TransactionInstruction({
+      data: Buffer.concat([disc('set_paused'), Buffer.from([paused ? 1 : 0])]),
+      keys: [
+        { isSigner: true, isWritable: false, pubkey: caller },
+        { isSigner: false, isWritable: true, pubkey: statePda },
+      ],
+      programId: PROGRAM_ID,
+    })
+
+  // 5c. member exits: cancel unissued collateral and redeem issued shares.
+  // Both are member-signed and must keep working while the vault is paused.
+  const cancelDepositIx = () =>
+    new TransactionInstruction({
+      data: Buffer.concat([disc('cancel_deposit'), Buffer.from([0])]),
+      keys: [
+        { isSigner: true, isWritable: true, pubkey: member2.publicKey },
+        { isSigner: false, isWritable: true, pubkey: statePda },
+        { isSigner: false, isWritable: true, pubkey: vaultPda },
+        { isSigner: false, isWritable: true, pubkey: member2DepositPda },
+        { isSigner: false, isWritable: true, pubkey: member2AtaA },
+        { isSigner: false, isWritable: true, pubkey: vaultAtaA },
+        { isSigner: false, isWritable: false, pubkey: TOKEN_PROGRAM },
+        { isSigner: false, isWritable: false, pubkey: mintA.publicKey },
+      ],
+      programId: PROGRAM_ID,
+    })
+  const redeemSharesIx = (amount: bigint) =>
+    new TransactionInstruction({
+      data: Buffer.concat([disc('redeem_shares'), Buffer.from([0]), u64(amount)]),
+      keys: [
+        { isSigner: true, isWritable: true, pubkey: member2.publicKey },
+        { isSigner: false, isWritable: false, pubkey: statePda },
+        { isSigner: false, isWritable: true, pubkey: vaultPda },
+        { isSigner: false, isWritable: true, pubkey: member2DepositPda },
+        { isSigner: false, isWritable: true, pubkey: member2AtaA },
+        { isSigner: false, isWritable: true, pubkey: vaultAtaA },
+        { isSigner: false, isWritable: true, pubkey: member2AtaB },
+        { isSigner: false, isWritable: true, pubkey: vaultAtaB },
+        { isSigner: false, isWritable: false, pubkey: TOKEN_PROGRAM },
+        { isSigner: false, isWritable: false, pubkey: TOKEN_PROGRAM },
+        { isSigner: false, isWritable: false, pubkey: mintA.publicKey },
+        { isSigner: false, isWritable: false, pubkey: mintB.publicKey },
+      ],
+      programId: PROGRAM_ID,
+    })
+  await send([depositIx(50_000_000n, 500_000n)], [member2], 'member2 deposit 50 (cancel source)')
+  await send([cancelDepositIx()], [member2], 'cancel_deposit refunds 50 mintA')
+  await send([depositIx(60_000_000n, 500_000n)], [member2], 'member2 deposit 60 (partial issue)')
+  await send([issueIx(payer.publicKey, vaultAtaB, member2AtaB, 30_000_000n)], [payer], 'issue_shares partial 30/60')
+  await send([redeemSharesIx(20_000_000n)], [member2], 'redeem_shares 20 collateral units')
+  await trySend([redeemSharesIx(500_000_000n)], [member2], 'redeem_shares over issued balance')
+  // The idle-minus-pending bound is not locally reproducible without real
+  // protocol placements/losses: in this fixture idle == issued by construction.
+  await send([pauseIxForMemberExit(payer.publicKey, true)], [payer], 'admin pause for member-exit regression')
+  await send([redeemSharesIx(10_000_000n)], [member2], 'redeem_shares while paused')
+  await send([cancelDepositIx()], [member2], 'cancel_deposit while paused')
+  await trySend(
+    [payoutIx(member.publicKey, 1_000_000n)],
+    [payer],
+    'payout blocked while paused (member-exit regression)',
+  )
+  await send([pauseIxForMemberExit(payer.publicKey, false)], [payer], 'admin unpause after member-exit regression')
+
   // 6. allowed_programs invariant: generic transfer programs must be refused --
   // through them a CPI has no protocol-side witness, so the post-conditions
   // could never see a crafted outflow. Whitelisting them would let the
@@ -528,6 +655,7 @@ async function main() {
       programId: PROGRAM_ID,
     })
   await trySend([allowIxs([TOKEN_PROGRAM])], [payer], 'whitelist SPL token program')
+  await trySend([allowIxs([TOKEN_2022_PROGRAM])], [payer], 'whitelist Token-2022 program')
   await trySend([allowIxs([SystemProgram.programId])], [payer], 'whitelist system program')
   await trySend([allowIxs([ATA_PROGRAM])], [payer], 'whitelist ATA program')
   await trySend([allowIxs([PROGRAM_ID])], [payer], 'whitelist self')

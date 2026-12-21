@@ -15,7 +15,9 @@ vi.mock('@solana-program/token', async (importOriginal) => {
 const rpc = {} as never
 
 import {
+  buildCancelDepositIx,
   buildDepositIx,
+  buildRedeemSharesIx,
   FIMS_STRATEGY_PROGRAM_ID,
   FIMS_STRATEGY_TIP_LAMPORTS,
   type FimsStrategyState,
@@ -49,6 +51,9 @@ const strategyBytes = () =>
     PK(12), // collateral
     PK(13), // borrow
     PK(14), // stable
+    PK(16), // kamino program
+    PK(17), // kamino market
+    PK(18), // kamino reserve
     PK(15), // share
     u64le(1_000_000n),
   )
@@ -137,7 +142,7 @@ describe('build-deposit-ix', () => {
       // share mint, member share ATA, member_deposit PDA, token programs, system/ATA
       expect(ix.accounts).toHaveLength(14)
       expect(ix.accounts?.[0]).toMatchObject({ address: MEMBER, role: 3 })
-      expect(ix.accounts?.[1]).toMatchObject({ address: await statePda(), role: 0 })
+      expect(ix.accounts?.[1]).toMatchObject({ address: await statePda(), role: 1 })
       expect(ix.accounts?.[3]).toMatchObject({ address: await vaultPda(), role: 1 })
       expect(ix.accounts?.[5]).toMatchObject({ address: s.delegate, role: 1 })
       expect(ix.accounts?.[6]).toMatchObject({ address: s.strategies[0]?.shareMint, role: 0 })
@@ -206,6 +211,52 @@ describe('build-deposit-ix', () => {
       await expect(
         buildDepositIx(rpc, { amount: 1n, member: '!!!not-base58!!!' as never, state: state(), strategyIndex: 0 }),
       ).rejects.toThrow()
+    })
+  })
+})
+
+describe('build-cancel-deposit-ix', () => {
+  describe('expected behavior', () => {
+    it('should encode the member cancel instruction and Rust account order', async () => {
+      // ARRANGE
+      expect.assertions(5)
+      const expectedDisc = new Uint8Array(
+        await crypto.subtle.digest('SHA-256', new TextEncoder().encode('global:cancel_deposit')),
+      ).slice(0, 8)
+
+      // ACT
+      const ix = await buildCancelDepositIx(rpc, { member: MEMBER, state: state(), strategyIndex: 0 })
+
+      // ASSERT
+      expect(Array.from(ix.data?.slice(0, 8) ?? [])).toEqual(Array.from(expectedDisc))
+      expect(ix.data).toHaveLength(9)
+      expect(ix.accounts).toHaveLength(8)
+      expect(ix.accounts?.[0]).toMatchObject({ address: MEMBER, role: 3 })
+      expect(ix.accounts?.[1]).toMatchObject({ address: await statePda(), role: 1 })
+    })
+  })
+})
+
+describe('build-redeem-shares-ix', () => {
+  describe('expected behavior', () => {
+    it('should encode the collateral-unit amount and Rust account order', async () => {
+      // ARRANGE
+      expect.assertions(6)
+      const amount = 123_456n
+      const expectedDisc = new Uint8Array(
+        await crypto.subtle.digest('SHA-256', new TextEncoder().encode('global:redeem_shares')),
+      ).slice(0, 8)
+
+      // ACT
+      const ix = await buildRedeemSharesIx(rpc, { amount, member: MEMBER, state: state(), strategyIndex: 0 })
+
+      // ASSERT
+      expect(Array.from(ix.data?.slice(0, 8) ?? [])).toEqual(Array.from(expectedDisc))
+      expect(ix.data).toHaveLength(17)
+      expect(new DataView((ix.data ?? new Uint8Array()).buffer).getBigUint64(9, true)).toBe(amount)
+      expect(ix.accounts).toHaveLength(12)
+      expect(ix.accounts?.[0]).toMatchObject({ address: MEMBER, role: 3 })
+      expect(ix.accounts?.[1]).toMatchObject({ address: await statePda(), role: 0 })
     })
   })
 })

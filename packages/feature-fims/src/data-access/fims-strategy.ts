@@ -1,7 +1,7 @@
 // fims-strategy vault — client-side mirror of the on-chain program.
 // Buying a share token (FSOL/FLiP) is not a market swap: the output leg
 // is a program `deposit` — the member's collateral lands in the vault in
-// the same transaction and the keeper issues shares 1:1 within ~a minute.
+// the same transaction and the keeper issues the decimal-scaled share amount within ~a minute.
 // Only the pieces the wallet needs are decoded here; the authoritative
 // layout lives in solana-programs/programs/fims-strategy/src/lib.rs.
 import {
@@ -113,6 +113,9 @@ export function parseStrategyState(data: Uint8Array): FimsStrategyState {
     const collateralMint = r.address()
     r.pubkey() // borrow_mint
     r.pubkey() // stable_mint
+    r.pubkey() // kamino_program
+    r.pubkey() // kamino_market
+    r.pubkey() // kamino_reserve
     const shareMint = r.address()
     r.u64() // max_debt
     return { collateralMint, shareMint }
@@ -136,7 +139,7 @@ export async function vaultPda(): Promise<Address> {
   return (await getProgramDerivedAddress({ programAddress: FIMS_STRATEGY_PROGRAM_ID, seeds: [te.encode('vault')] }))[0]
 }
 
-async function memberDepositPda(member: Address, strategyIndex: number): Promise<Address> {
+export async function memberDepositPda(member: Address, strategyIndex: number): Promise<Address> {
   return (
     await getProgramDerivedAddress({
       programAddress: FIMS_STRATEGY_PROGRAM_ID,
@@ -175,7 +178,7 @@ async function anchorDisc(name: string): Promise<Uint8Array> {
 
 /** deposit(strategy_index, amount, tip_lamports) — member moves collateral
  *  to the vault, creates their share ATA, tips the delegate and records the
- *  pending amount the keeper must pay back 1:1 in share tokens. */
+ *  pending amount the keeper must pay back in decimal-scaled share tokens. */
 export async function buildDepositIx(
   rpc: Rpc<GetAccountInfoApi>,
   {
@@ -207,7 +210,7 @@ export async function buildDepositIx(
   return {
     accounts: [
       { address: member, role: WRITABLE_SIGNER },
-      { address: await statePda(), role: READONLY },
+      { address: await statePda(), role: WRITABLE },
       { address: await ataOf(member, strategy.collateralMint, collateralTokenProgram), role: WRITABLE },
       { address: await vaultPda(), role: WRITABLE },
       { address: await ataOf(await vaultPda(), strategy.collateralMint, collateralTokenProgram), role: WRITABLE },
@@ -220,6 +223,88 @@ export async function buildDepositIx(
       { address: SYSTEM_PROGRAM_ID, role: READONLY },
       { address: ATA_PROGRAM_ID, role: READONLY },
       { address: strategy.collateralMint, role: READONLY },
+    ],
+    data,
+    programAddress: FIMS_STRATEGY_PROGRAM_ID,
+  }
+}
+
+/** cancel_deposit(strategy_index) — member exit for collateral that has not
+ *  been issued as shares yet. Available even while the vault is paused. */
+export async function buildCancelDepositIx(
+  rpc: Rpc<GetAccountInfoApi>,
+  {
+    member,
+    state,
+    strategyIndex,
+  }: {
+    member: Address
+    state: FimsStrategyState
+    strategyIndex: number
+  },
+): Promise<Instruction> {
+  const strategy = state.strategies[strategyIndex]
+  if (!strategy) throw new Error(`unknown strategy index ${strategyIndex}`)
+  const collateralTokenProgram = await mintTokenProgram(rpc, strategy.collateralMint)
+  const data = new Uint8Array(8 + 1)
+  data.set(await anchorDisc('cancel_deposit'), 0)
+  data[8] = strategyIndex
+  return {
+    accounts: [
+      { address: member, role: WRITABLE_SIGNER },
+      { address: await statePda(), role: WRITABLE },
+      { address: await vaultPda(), role: WRITABLE },
+      { address: await memberDepositPda(member, strategyIndex), role: WRITABLE },
+      { address: await ataOf(member, strategy.collateralMint, collateralTokenProgram), role: WRITABLE },
+      { address: await ataOf(await vaultPda(), strategy.collateralMint, collateralTokenProgram), role: WRITABLE },
+      { address: collateralTokenProgram, role: READONLY },
+      { address: strategy.collateralMint, role: READONLY },
+    ],
+    data,
+    programAddress: FIMS_STRATEGY_PROGRAM_ID,
+  }
+}
+
+/** redeem_shares(strategy_index, amount) — member exit for issued shares.
+ *  `amount` is denominated in collateral units; the program derives and
+ *  exact-checks the decimal-scaled share amount itself. */
+export async function buildRedeemSharesIx(
+  rpc: Rpc<GetAccountInfoApi>,
+  {
+    amount,
+    member,
+    state,
+    strategyIndex,
+  }: {
+    amount: bigint
+    member: Address
+    state: FimsStrategyState
+    strategyIndex: number
+  },
+): Promise<Instruction> {
+  const strategy = state.strategies[strategyIndex]
+  if (!strategy) throw new Error(`unknown strategy index ${strategyIndex}`)
+  const collateralTokenProgram = await mintTokenProgram(rpc, strategy.collateralMint)
+  const shareTokenProgram = await mintTokenProgram(rpc, strategy.shareMint)
+  const data = new Uint8Array(8 + 1 + 8)
+  data.set(await anchorDisc('redeem_shares'), 0)
+  data[8] = strategyIndex
+  new DataView(data.buffer).setBigUint64(9, amount, true)
+  const vault = await vaultPda()
+  return {
+    accounts: [
+      { address: member, role: WRITABLE_SIGNER },
+      { address: await statePda(), role: READONLY },
+      { address: vault, role: WRITABLE },
+      { address: await memberDepositPda(member, strategyIndex), role: WRITABLE },
+      { address: await ataOf(member, strategy.collateralMint, collateralTokenProgram), role: WRITABLE },
+      { address: await ataOf(vault, strategy.collateralMint, collateralTokenProgram), role: WRITABLE },
+      { address: await ataOf(member, strategy.shareMint, shareTokenProgram), role: WRITABLE },
+      { address: await ataOf(vault, strategy.shareMint, shareTokenProgram), role: WRITABLE },
+      { address: collateralTokenProgram, role: READONLY },
+      { address: shareTokenProgram, role: READONLY },
+      { address: strategy.collateralMint, role: READONLY },
+      { address: strategy.shareMint, role: READONLY },
     ],
     data,
     programAddress: FIMS_STRATEGY_PROGRAM_ID,
