@@ -155,6 +155,7 @@ export default interface Resources {
     converterHint: 'Indicative estimate based on the latest known prices — no transaction is created.'
     converterTitle: 'Converter'
     dashboardTitle: 'Community dashboard'
+    degradedBanner: 'Rescue mode: the database is down. Partial read-only data (positions and prices are current) — full service returns early January.'
     demoSendBlocked: 'The guided-tour demo wallet has public keys and cannot send funds.'
     directoryBecomePublic: 'Make your profile public in the settings above to see the member list.'
     directoryEmpty: 'No public members yet.'

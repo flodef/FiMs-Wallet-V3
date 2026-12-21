@@ -12,6 +12,7 @@ import {
   users,
 } from '../../../db/schema.js'
 import { withDb } from '../../../db/service.js'
+import { sheetMembers, sheetTokens, withDegraded } from '../../../degraded.js'
 import { memberCirculation, memberSummary } from '../../../member-stats.js'
 import {
   isAdminAddress,
@@ -200,7 +201,29 @@ export const handleTokens = ({
   urlParams: { limit?: number | undefined; offset?: number | undefined }
 }) => {
   const { limit, offset } = pageParams(urlParams)
-  return withDb((db) => db.select().from(tokens).orderBy(asc(tokens.symbol)).limit(limit).offset(offset))
+  return withDegraded(
+    withDb((db) => db.select().from(tokens).orderBy(asc(tokens.symbol)).limit(limit).offset(offset)),
+    () =>
+      Effect.promise(async () => {
+        const now = new Date()
+        return (await sheetTokens())
+          .sort((a, b) => (a.symbol < b.symbol ? -1 : 1))
+          .slice(offset, offset + limit)
+          .map((t) => ({
+            address: null,
+            description: null,
+            duration: null,
+            inceptionPrice: null,
+            inceptionRatio: t.inceptionYield,
+            label: t.name,
+            symbol: t.symbol,
+            updatedAt: now,
+            value: t.value,
+            volatility: null,
+            yearlyYield: t.yearlyYield,
+          }))
+      }),
+  )
 }
 
 export const handleHistoric = ({
@@ -245,15 +268,55 @@ export const handleMemberSummary = ({ urlParams }: { urlParams: { userId: number
   Effect.gen(function* () {
     const request = yield* HttpServerRequest.HttpServerRequest
     const signer = yield* optionalWalletRequest(request)
-    const privacy = visibilityFilter(signer)
-    const visible = yield* withDb((db) =>
-      db
-        .select({ id: users.id })
-        .from(users)
-        .where(privacy ? and(eq(users.id, urlParams.userId), privacy) : eq(users.id, urlParams.userId)),
+    const signerAddress = Option.getOrNull(signer)
+    return yield* withDegraded(
+      Effect.gen(function* () {
+        const privacy = visibilityFilter(signer)
+        const visible = yield* withDb((db) =>
+          db
+            .select({ id: users.id })
+            .from(users)
+            .where(privacy ? and(eq(users.id, urlParams.userId), privacy) : eq(users.id, urlParams.userId)),
+        )
+        if (!visible.length) return null
+        return yield* withDb((db) => memberSummary(db, urlParams.userId))
+      }),
+      () =>
+        Effect.promise(async () => {
+          // Sheet reconstruction: positions and total come from the Portfolio
+          // tab (the v1 source), prices from the Tokens tab. Ledger-only
+          // fields — invested, profit, donations, rates — report null rather
+          // than a plausible-looking lie. Visibility rules mirror the
+          // database path: public members for everyone, private ones only
+          // for themselves and admins.
+          const [members, sheetPrices] = await Promise.all([sheetMembers(), sheetTokens()])
+          const member = members.find((m) => m.id === urlParams.userId)
+          if (!member) return null
+          const admin = signerAddress !== null && isAdminAddress(signerAddress)
+          if (!admin && !member.isPublic && member.address !== signerAddress) return null
+          const priceOf = (symbol: string) => sheetPrices.find((t) => t.symbol === symbol)?.value ?? null
+          const positionOf = (symbol: string, units: number) => {
+            const price = priceOf(symbol)
+            return { price, symbol, units, value: price === null ? 0 : units * price }
+          }
+          const positions = [
+            positionOf('FSOL', member.fsol),
+            positionOf('FiMs', member.fims),
+            positionOf('FLiP', member.flip),
+          ].filter((p) => p.units !== 0)
+          return {
+            donated: null,
+            durationDays: null,
+            grossDeposits: null,
+            invested: null,
+            positions,
+            profit: null,
+            profitRatio: null,
+            total: member.total,
+            yearlyRate: null,
+          }
+        }),
     )
-    if (!visible.length) return null
-    return yield* withDb((db) => memberSummary(db, urlParams.userId))
   })
 
 export const handlePrices = ({

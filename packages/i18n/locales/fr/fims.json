@@ -86,6 +86,7 @@
   "converterHint": "Calcul indicatif basé sur les derniers prix connus — aucune transaction n’est créée.",
   "converterTitle": "Convertisseur",
   "dashboardTitle": "Tableau de bord communauté",
+  "degradedBanner": "Mode secours : la base de données est en panne. Données partielles en lecture seule (positions et prix à jour) — retour complet début janvier.",
   "demoSendBlocked": "Le wallet de démo de la visite guidée a des clés publiques et ne peut pas envoyer de fonds.",
   "directoryBecomePublic": "Rends ton profil public dans les paramètres ci-dessus pour voir la liste des FiMseurs.",
   "directoryEmpty": "Aucun membre public pour le moment.",

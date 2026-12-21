@@ -23,6 +23,7 @@ import {
   DashboardMetric,
   DelegateRunReport,
   FimsConfig,
+  HealthResponse,
   HistoricPoint,
   LeveragedKeeperRunReport,
   LeveragedStatusReport,
@@ -184,6 +185,11 @@ export class FimsApi extends HttpApiGroup.make('Fims')
       .addError(NotFound, { status: 404 })
       .addError(DatabaseError, { status: 500 })
       .addError(DatabaseNotConfigured, { status: 503 }),
+  )
+  .add(
+    HttpApiEndpoint.get('health', '/fims/health')
+      .annotate(OpenApi.Summary, 'Database-rescue probe — degraded means read-only fallback mode')
+      .addSuccess(HealthResponse),
   )
   .add(
     HttpApiEndpoint.get('meetings', '/fims/meetings')

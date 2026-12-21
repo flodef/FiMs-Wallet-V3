@@ -1,0 +1,306 @@
+// cspell:ignore degr réunion
+/* Rescue mode for database outages (e.g. Neon monthly quota exhausted).
+ *
+ * When the primary Postgres becomes unreachable, read endpoints fall back to
+ * alternative sources so members keep a useful, read-only app:
+ *   - meetings: audio files scanned straight from the media volume, metadata
+ *     from a write-through snapshot (or the committed seed for the Dec 2026
+ *     outage, where no snapshot had ever been written)
+ *   - users/tokens/member positions: the Google Sheet that predates the
+ *     database and is still maintained for the FiMs NAV
+ *   - sessions: stateless HMAC tokens instead of database rows
+ *
+ * Design rules:
+ *   - degraded mode NEVER serves writes — mutations hit the database and fail
+ *   - fallback only triggers on infrastructure errors (quota, connection,
+ *     timeout), never on logic errors, which would mask bugs
+ *   - every degraded answer is computed fresh from sources that stay within
+ *     our own infrastructure (volume) or the already-trusted Sheet
+ */
+import { createHmac, timingSafeEqual } from 'node:crypto'
+import { Effect } from 'effect'
+import { DatabaseError } from './db/service.js'
+import { MEETINGS_SEED } from './degraded-meetings-seed.js'
+import { type SupabaseMediaConfig, supabaseSignDownload } from './media.js'
+
+// ---------------------------------------------------------------------------
+// Infrastructure-error detection
+// ---------------------------------------------------------------------------
+
+const INFRA_PATTERNS = [
+  'exceeded the quota',
+  'econnrefused',
+  'econnreset',
+  'etimedout',
+  'timeout',
+  'enotfound',
+  'eai_again',
+  'connection terminated',
+  'connection refused',
+  'network error',
+  'fetch failed',
+  'socket',
+]
+
+export function isInfraDbError(cause: unknown): boolean {
+  const text = String(cause instanceof Error ? cause.message : cause).toLowerCase()
+  return INFRA_PATTERNS.some((pattern) => text.includes(pattern))
+}
+
+/** Runs `fallback` only when `effect` fails with an infrastructure database
+ * error; any other failure propagates unchanged. */
+export const withDegraded = <A, E, R, A2, E2, R2>(
+  effect: Effect.Effect<A, E, R>,
+  fallback: (error: DatabaseError) => Effect.Effect<A2, E2, R2>,
+): Effect.Effect<A | A2, E | E2, R | R2> =>
+  effect.pipe(
+    Effect.catchIf(
+      (error) => error instanceof DatabaseError && isInfraDbError((error as DatabaseError).cause),
+      (error) => fallback(error as DatabaseError),
+    ),
+  ) as Effect.Effect<A | A2, E | E2, R | R2>
+
+// ---------------------------------------------------------------------------
+// Google Sheet fallback source (member list, token prices)
+// ---------------------------------------------------------------------------
+
+const SHEET_CACHE_TTL_MS = 5 * 60 * 1000
+const sheetCache = new Map<string, { at: number; rows: string[][] }>()
+
+async function fetchSheetTab(tab: string, range: string): Promise<string[][]> {
+  const key = `${tab}!${range}`
+  const cached = sheetCache.get(key)
+  if (cached && Date.now() - cached.at < SHEET_CACHE_TTL_MS) return cached.rows
+  const spreadsheetId = process.env['GOOGLE_SPREADSHEET_ID']
+  const apiKey = process.env['GOOGLE_API_KEY']
+  if (!spreadsheetId || !apiKey) return []
+  const url =
+    `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/` +
+    `${encodeURIComponent(tab)}!${range}?valueRenderOption=UNFORMATTED_VALUE&key=${apiKey}`
+  const response = await fetch(url, { headers: { Referer: 'https://www.fims.fi' } })
+  if (!response.ok) throw new Error(`sheet ${tab}: HTTP ${response.status}`)
+  const data = (await response.json()) as { values?: unknown[][] }
+  const rows = (data.values ?? []).map((row) => row.map((cell) => String(cell ?? '')))
+  sheetCache.set(key, { at: Date.now(), rows })
+  return rows
+}
+
+export interface SheetMember {
+  address: string
+  flip: number
+  fims: number
+  fsol: number
+  id: number
+  isPublic: boolean
+  name: string
+  total: number
+}
+
+/** Portfolio tab: legacy id, name, wallet address, visibility, positions,
+ * total — the same source the v1 app was built on. Rows without a base58-ish
+ * address (legacy pseudo-only members) still appear, they just cannot sign in. */
+export async function sheetMembers(): Promise<SheetMember[]> {
+  const rows = await fetchSheetTab('Portfolio', 'A1:H100')
+  const members: SheetMember[] = []
+  for (const row of rows.slice(1)) {
+    const [id, name, address, isPublic, fsol, fims, flip, total] = row
+    if (!id || !name || Number.isNaN(Number(id))) continue
+    members.push({
+      address: address ?? '',
+      fims: Number(fims) || 0,
+      flip: Number(flip) || 0,
+      fsol: Number(fsol) || 0,
+      id: Number(id),
+      isPublic: (isPublic ?? '').toLowerCase() === 'true',
+      name,
+      total: Number(total) || 0,
+    })
+  }
+  return members
+}
+
+export async function sheetMemberAddresses(): Promise<Set<string>> {
+  const members = await sheetMembers().catch(() => [])
+  return new Set(members.map((m) => m.address).filter((a) => a.length >= 32))
+}
+
+export interface SheetToken {
+  inceptionYield: number | null
+  name: string
+  symbol: string
+  value: number | null
+  yearlyYield: number | null
+}
+
+export async function sheetTokens(): Promise<SheetToken[]> {
+  const rows = await fetchSheetTab('Tokens', 'A1:F40')
+  const tokens: SheetToken[] = []
+  for (const row of rows.slice(1)) {
+    const [symbol, name, , value, yearlyYield, inceptionYield] = row
+    if (!symbol) continue
+    tokens.push({
+      inceptionYield: inceptionYield ? Number(inceptionYield) : null,
+      name: name ?? symbol,
+      symbol,
+      value: value ? Number(value) : null,
+      yearlyYield: yearlyYield ? Number(yearlyYield) : null,
+    })
+  }
+  return tokens
+}
+
+// ---------------------------------------------------------------------------
+// Stateless degraded sessions
+// ---------------------------------------------------------------------------
+
+// HMAC-signed bearer tokens, minted when the sessions table is unreachable.
+// They carry their own expiry and need no storage, at the cost of revocation
+// and sliding renewal — acceptable for a read-only rescue window. The media
+// secret double-duties as the signing key with a distinct domain separator,
+// so a token can never be confused with a media URL signature.
+const STATELESS_PREFIX = 'dg1'
+// 8 days: covers a typical quota-reset rescue window with a single sign-in.
+const STATELESS_TTL_MS = 8 * 24 * 60 * 60 * 1000
+
+function sessionSecret(): string | null {
+  const secret = process.env['FIMS_MEDIA_SECRET']
+  return secret && secret.length >= 32 ? secret : null
+}
+
+const signSession = (secret: string, address: string, expiry: number) =>
+  createHmac('sha256', secret).update(`fims-degraded-session\n${address}\n${expiry}`).digest('hex')
+
+export function issueStatelessSession(address: string): { expiresAt: Date; token: string } | null {
+  const secret = sessionSecret()
+  if (!secret) return null
+  const expiry = Date.now() + STATELESS_TTL_MS
+  return {
+    expiresAt: new Date(expiry),
+    token: `${STATELESS_PREFIX}.${Buffer.from(address, 'utf8').toString('base64url')}.${expiry}.${signSession(secret, address, expiry)}`,
+  }
+}
+
+export function verifyStatelessSession(token: string): string | null {
+  const secret = sessionSecret()
+  if (!secret) return null
+  const parts = token.split('.')
+  if (parts.length !== 4 || parts[0] !== STATELESS_PREFIX) return null
+  const [, addressB64, expiryText, sig] = parts
+  const expiry = Number(expiryText)
+  if (!Number.isSafeInteger(expiry) || expiry < Date.now()) return null
+  let address: string
+  try {
+    address = Buffer.from(addressB64 ?? '', 'base64url').toString('utf8')
+  } catch {
+    return null
+  }
+  if (!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(address)) return null
+  const expected = Buffer.from(signSession(secret, address, expiry), 'hex')
+  const provided = Buffer.from(sig ?? '', 'hex')
+  if (expected.length !== provided.length || !timingSafeEqual(expected, provided)) return null
+  return address
+}
+
+// ---------------------------------------------------------------------------
+// Meetings: Supabase bucket scan + write-through snapshot object
+// ---------------------------------------------------------------------------
+
+export const MEETINGS_SNAPSHOT_OBJECT = '.meetings-snapshot.json'
+
+export interface MeetingSnapshotRow {
+  audioBytes: number | null
+  audioFile: string | null
+  audioMime: string | null
+  date: string
+  durationSec: number | null
+  id: number
+  notes: string
+  title: string
+}
+
+export interface ScannedAudio {
+  bytes: number
+  file: string
+  mtime: string
+}
+
+function supabaseHeaders(config: SupabaseMediaConfig): Record<string, string> {
+  return { apikey: config.key, authorization: `Bearer ${config.key}` }
+}
+
+/** Lists every object in the meetings bucket — the one storage operation the
+ * database outage cannot take away, since the service key talks to Supabase
+ * directly. */
+export async function scanMeetingAudioFiles(config: SupabaseMediaConfig): Promise<ScannedAudio[]> {
+  try {
+    const res = await fetch(`${config.url}/storage/v1/object/list/${config.bucket}`, {
+      body: JSON.stringify({ limit: 1000, offset: 0, prefix: '', sortBy: { column: 'name', order: 'asc' } }),
+      headers: { ...supabaseHeaders(config), 'content-type': 'application/json' },
+      method: 'POST',
+      signal: AbortSignal.timeout(10_000),
+    })
+    if (!res.ok) return []
+    const entries = (await res.json()) as Array<{ name?: string; updated_at?: string; metadata?: { size?: number } }>
+    return entries
+      .filter((e) => typeof e.name === 'string' && e.name !== MEETINGS_SNAPSHOT_OBJECT)
+      .map((e) => ({
+        bytes: e.metadata?.size ?? 0,
+        file: e.name as string,
+        mtime: e.updated_at ?? '',
+      }))
+  } catch {
+    return []
+  }
+}
+
+export async function readMeetingsSnapshot(config: SupabaseMediaConfig): Promise<MeetingSnapshotRow[] | null> {
+  const signed = await supabaseSignDownload(config, MEETINGS_SNAPSHOT_OBJECT, 60)
+  if (!signed) return null
+  try {
+    const res = await fetch(signed, { signal: AbortSignal.timeout(10_000) })
+    if (!res.ok) return null
+    const rows = (await res.json()) as unknown
+    return Array.isArray(rows) ? (rows as MeetingSnapshotRow[]) : null
+  } catch {
+    return null
+  }
+}
+
+/** Write-through cache: every healthy database read refreshes the snapshot
+ * object, so a future outage starts with fresh metadata instead of the seed. */
+export function writeMeetingsSnapshot(config: SupabaseMediaConfig, rows: MeetingSnapshotRow[]): void {
+  void fetch(`${config.url}/storage/v1/object/${config.bucket}/${encodeURIComponent(MEETINGS_SNAPSHOT_OBJECT)}`, {
+    body: JSON.stringify(rows),
+    headers: { ...supabaseHeaders(config), 'content-type': 'application/json', 'x-upsert': 'true' },
+    method: 'POST',
+    signal: AbortSignal.timeout(10_000),
+  }).catch(() => {})
+}
+
+/* Reconstruction metadata for one scanned object. Strict keys carry their
+ * meeting id; the pre-2026 archive copies carry the meeting date in their
+ * original `FiMs Meeting <date>` name — both resolve against the committed
+ * seed without any database. */
+export function matchSeedByDate(file: string): (typeof MEETINGS_SEED)[number] | null {
+  const match = /^FiMs Meeting (\d{4}-\d{2}-\d{2})\.[a-z0-9]+$/.exec(file)
+  if (!match) return null
+  // The April 2024 file is named after the post date while the meeting was
+  // held on the 21st — same mapping the import used.
+  const date = match[1] === '2024-04-22' ? '2024-04-21' : (match[1] as string)
+  return MEETINGS_SEED.find((s) => s.date === date) ?? null
+}
+
+// ---------------------------------------------------------------------------
+// Health probe shared with the /fims/health endpoint
+// ---------------------------------------------------------------------------
+
+const PROBE_CACHE_MS = 30 * 1000
+let probeCache: { at: number; degraded: boolean } | null = null
+
+export function noteProbeResult(degraded: boolean): void {
+  probeCache = { at: Date.now(), degraded }
+}
+
+export function cachedProbeResult(): { at: number; degraded: boolean } | null {
+  return probeCache && Date.now() - probeCache.at < PROBE_CACHE_MS ? probeCache : null
+}

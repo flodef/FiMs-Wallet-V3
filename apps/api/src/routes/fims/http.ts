@@ -28,6 +28,7 @@ import {
   handleStrategyStatus,
 } from './handlers/cron.js'
 import { handleRecordDonation } from './handlers/donations.js'
+import { handleHealth } from './handlers/health.js'
 import {
   handleCirculation,
   handleCreateTransaction,
@@ -76,6 +77,7 @@ export const HttpFimsLive = HttpApiBuilder.group(Api, 'Fims', (handlers) =>
       // stays for compatibility, but clients should only need it once.
       .handle('createSession', handleCreateSession)
       .handle('deleteSession', handleDeleteSession)
+      .handle('health', handleHealth)
       .handle('meetings', handleMeetings)
       .handle('createMeeting', handleCreateMeeting)
       .handle('updateMeeting', handleUpdateMeeting)

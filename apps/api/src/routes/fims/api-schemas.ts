@@ -81,10 +81,12 @@ export class UserHistoricPoint extends Schema.Class<UserHistoricPoint>('UserHist
 // Member portfolio summary recomputed from the `transactions` ledger (see
 // member-stats.ts) — the same indicators the legacy spreadsheet produced.
 export class MemberSummary extends Schema.Class<MemberSummary>('MemberSummary')({
-  donated: Schema.Number,
+  // Ledger-derived fields are nullable: in database-rescue mode the summary
+  // is rebuilt from sheet positions alone and reports them as unknown.
+  donated: Schema.NullOr(Schema.Number),
   durationDays: Schema.NullOr(Schema.Number),
-  grossDeposits: Schema.Number,
-  invested: Schema.Number,
+  grossDeposits: Schema.NullOr(Schema.Number),
+  invested: Schema.NullOr(Schema.Number),
   positions: Schema.Array(
     Schema.Struct({
       price: Schema.NullOr(Schema.Number),
@@ -93,10 +95,17 @@ export class MemberSummary extends Schema.Class<MemberSummary>('MemberSummary')(
       value: Schema.Number,
     }),
   ),
-  profit: Schema.Number,
+  profit: Schema.NullOr(Schema.Number),
   profitRatio: Schema.NullOr(Schema.Number),
   total: Schema.Number,
   yearlyRate: Schema.NullOr(Schema.Number),
+}) {}
+
+// Database-rescue probe: the frontend polls it to show the read-only banner.
+// No auth — degradation state is not sensitive.
+export class HealthResponse extends Schema.Class<HealthResponse>('HealthResponse')({
+  degraded: Schema.Boolean,
+  since: Schema.NullOr(Schema.String),
 }) {}
 
 export class PricePoint extends Schema.Class<PricePoint>('PricePoint')({

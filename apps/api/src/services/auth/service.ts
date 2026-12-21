@@ -1,4 +1,4 @@
-// cspell:ignore replayable pubkeys
+// cspell:ignore replayable pubkeys unrevocable
 import { Headers, type HttpServerRequest } from '@effect/platform'
 import { ed25519 } from '@noble/curves/ed25519'
 import { getBase58Encoder } from '@solana/codecs-strings'
@@ -6,6 +6,7 @@ import { eq, sql } from 'drizzle-orm'
 import { Effect, Option, Schema } from 'effect'
 import { fimsSessions, usedSignatures } from '../../db/schema.js'
 import { DatabaseError, DatabaseService } from '../../db/service.js'
+import { isInfraDbError, issueStatelessSession, verifyStatelessSession } from '../../degraded.js'
 import { FIMS_DEMO_ADDRESS } from '../../fims-constants.js'
 
 export class AuthUnauthorized extends Schema.TaggedError<AuthUnauthorized>()('AuthUnauthorized', {
@@ -54,6 +55,14 @@ export function canonicalizeQuery(searchParams: URLSearchParams): string {
 function verifyBearerSession(request: HttpServerRequest.HttpServerRequest) {
   return Effect.gen(function* () {
     const token = header(request, 'authorization').slice('Bearer '.length)
+    // Stateless degraded-mode tokens are self-contained: HMAC + expiry are
+    // verified without the database, which is precisely the point — they are
+    // only ever minted when the sessions table is unreachable.
+    if (token.startsWith('dg1.')) {
+      const address = verifyStatelessSession(token)
+      if (!address) return yield* Effect.fail(new AuthUnauthorized({ reason: 'invalid degraded session token' }))
+      return address
+    }
     const tokenHash = yield* Effect.tryPromise({
       catch: () => new AuthUnauthorized({ reason: 'malformed session token' }),
       try: () => sha256HexBytes(new TextEncoder().encode(token)),
@@ -442,7 +451,18 @@ export function createSession(
     }).pipe(Effect.ignoreLogged)
     return { expiresAt, token }
   })
+  const degraded = issueStatelessSession(body.address)
   return effect.pipe(
+    // Database down (quota, network): fall back to a stateless HMAC session —
+    // self-contained, unrevocable, but only ever minted after the same
+    // cryptographic sign-in proof, and writes stay closed anyway.
+    Effect.catchIf(
+      (error) => error instanceof DatabaseError && isInfraDbError((error as DatabaseError).cause) && degraded !== null,
+      () => {
+        console.warn('[auth] database unreachable — issuing degraded stateless session')
+        return Effect.succeed(degraded as { expiresAt: Date; token: string })
+      },
+    ),
     // Every authentication rejection is visible server-side with only a
     // short address prefix and challenge length — never signature or token.
     Effect.catchTag('AuthUnauthorized', (error) =>

@@ -24,7 +24,7 @@ export function FimsUiMemberSummary({ summary }: { summary: FimsMemberSummary | 
       <div className="grid grid-cols-3 gap-4 text-center">
         <div>
           <div className="text-muted-foreground text-xs">{t(($) => $.labelInvested)}</div>
-          <div className="font-semibold">{format(summary.invested)}</div>
+          <div className="font-semibold">{summary.invested == null ? '—' : format(summary.invested)}</div>
         </div>
         <div>
           <div className="text-muted-foreground text-xs">{t(($) => $.labelCurrentValue)}</div>
@@ -32,8 +32,16 @@ export function FimsUiMemberSummary({ summary }: { summary: FimsMemberSummary | 
         </div>
         <div>
           <div className="text-muted-foreground text-xs">{t(($) => $.labelPnl)}</div>
-          <div className={summary.profit < 0 ? 'font-semibold text-red-500' : 'font-semibold text-green-500'}>
-            {format(summary.profit)}
+          <div
+            className={
+              summary.profit == null
+                ? 'font-semibold'
+                : summary.profit < 0
+                  ? 'font-semibold text-red-500'
+                  : 'font-semibold text-green-500'
+            }
+          >
+            {summary.profit == null ? '—' : format(summary.profit)}
           </div>
           <FimsUiRatioBadges dayRatio={null} pnlRatio={summary.profitRatio} />
         </div>
@@ -44,7 +52,7 @@ export function FimsUiMemberSummary({ summary }: { summary: FimsMemberSummary | 
             {t(($) => $.labelRealRate)}: {formatPercent(summary.yearlyRate)}
           </span>
         ) : null}
-        {summary.donated > 0 ? (
+        {summary.donated != null && summary.donated > 0 ? (
           <span>
             {t(($) => $.summaryDonated)}: {format(summary.donated)}
           </span>

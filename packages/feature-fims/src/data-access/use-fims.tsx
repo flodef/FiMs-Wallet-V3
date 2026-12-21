@@ -44,6 +44,18 @@ export function useFimsEndpoint() {
   return isAdmin ? (apiEndpoint ?? env('apiEndpoint')) : env('apiEndpoint')
 }
 
+// Database-rescue probe: when the API reports degraded mode, the UI shows a
+// read-only banner and members know their positions come from sheet fallbacks.
+export function useFimsHealth() {
+  const apiEndpoint = useFimsEndpoint()
+  return useQuery({
+    queryFn: () => fimsGet<{ degraded: boolean; since: string | null }>(apiEndpoint, '/health'),
+    queryKey: ['fims', 'health'],
+    refetchInterval: 60_000,
+    retry: false,
+  })
+}
+
 export function useFimsUsers(params?: { address?: string }) {
   const apiEndpoint = useFimsEndpoint()
   return useQuery({

@@ -86,6 +86,7 @@
   "converterHint": "Estimación indicativa basada en los últimos precios conocidos — no se crea ninguna transacción.",
   "converterTitle": "Convertidor",
   "dashboardTitle": "Panel de la comunidad",
+  "degradedBanner": "Modo de emergencia: la base de datos no responde. Datos parciales de solo lectura (posiciones y precios actualizados) — vuelta completa a principios de enero.",
   "demoSendBlocked": "La billetera de demostración del tour guiado tiene claves públicas y no puede enviar fondos.",
   "directoryBecomePublic": "Haz público tu perfil en los ajustes de arriba para ver la lista de miembros.",
   "directoryEmpty": "Aún no hay miembros públicos.",

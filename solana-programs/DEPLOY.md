@@ -28,7 +28,8 @@ runtimes. Verify: `file target/deploy/fims_strategy.so` → ELF 64-bit.
 
 ```bash
 solana-test-validator --reset --ledger test-ledger &
-bun run test                 # tests/poc-local.ts (initialize + PoC flows)
+# from the repo root, after deploying the local build:
+bun solana-programs/tests/poc-local.ts   # initialize + PoC flows
 ```
 
 ## 3. Deploy
@@ -49,10 +50,63 @@ First deploy and upgrades are the same command — the keypair decides.
 after the deploy, from a bun script modelled on `tests/poc-local.ts` (init
 block, lines ~125-185): discriminator `disc('initialize')`, accounts payer +
 `state` PDA (`seeds = ["state"]`), `InitializeArgs` = admin, delegate,
-guardian, treasury, allowed_programs, mint_pairs (caps), risk_target.
+guardian, treasury, allowed_programs, member_whitelist, strategies (including
+the Kamino program/market/reserve fields), decimal-aware mint_pairs, SOL caps,
+and per-mint token_caps.
 
 Until `initialize` runs, the program has no `state` account — `/fims/strategy/*`
 routes return "not initialized".
+
+## Pre-mainnet checklist
+
+- Move the FSOL/FLiP mint and freeze authorities off the admin EOA before those mints back member shares/collateral.
+- Put the program upgrade authority behind a Squads multisig with a timelock; initialize first, transfer authority last.
+- Assign a guardian who watches the cron-job.org monitor alert and can pause immediately.
+- Fund the vault with enough SOL for the one-time Kamino obligation/farm rent (bounded on-chain by `KAMINO_INIT_MAX_LAMPORTS`).
+- Configure mint pairs in both directions needed for entry and exit, with decimal-aware floors and conservative caps.
+- Run a mainnet-clone local validator fork through `jl_operate` deposit/borrow and `kamino_init` + supply before production activation.
+
+## Pre-mainnet bootstrap procedure
+
+### 1. Create the Fluid positions OUTSIDE the program
+
+`init_position` must be signed by the future position owner — the vault PDA
+cannot sign anything externally, and the delegate cannot pay for it either
+(unlike the tick/branch setup instructions, whose first account is a
+payer-only signer with no authority; those the delegate pays and sends
+top-level ahead of the `operate`). Positions are therefore created by hand:
+
+1. From any wallet, open a fresh position in the target Fluid vault (Jupiter
+    Lend UI or a one-off script against the vaults program).
+2. Transfer the position NFT to the vault's canonical NFT ATA — the
+    associated token account of the vault PDA (`seeds = ["vault"]`) for the
+    position NFT mint under the SPL token program.
+3. Only then `schedule_config` / `apply_config` the strategy with that
+    `position_id` (remember the 48h timelock).
+
+⚠️ The position must have **no pre-existing debt**: the program's debt
+ceiling only covers program-originated principal — debt transferred in with
+the position is invisible to it and would sit outside every cap.
+
+### 2. Kamino leg
+
+- No lookup table is ever created for the vault: KTX plans may include an
+  address-lookup-table create instruction, which the keeper drops silently,
+  and the `user_lookup_table` arg of `init_user_metadata` is rewritten to the
+  zero pubkey before wrapping. The value is only stored in the klend
+  UserMetadata account and is never read by the deposit/withdraw instructions.
+- klend rent (user metadata, obligation, obligation farm) is fronted by the
+  delegate and charged to the vault's SOL window — the program bounds it at
+  `KAMINO_INIT_MAX_LAMPORTS`.
+
+### 3. Mint pairs and the unwind path
+
+- Configure **both** swap directions as mint pairs — borrow→stable **and**
+  stable→borrow — or the unwind path stalls: entry swaps borrow→stable, the
+  unwind swaps stable→borrow to repay the debt.
+- The keeper unwind only works with a Kamino leg: the stable inventory lent
+  on Kamino is the repayment source. A strategy without a configured Kamino
+  market/reserve can never unwind.
 
 ## 5. Transfer the upgrade authority → Squads multisig (post-verify)
 

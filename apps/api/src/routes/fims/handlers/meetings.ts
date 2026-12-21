@@ -1,11 +1,21 @@
+// cspell:ignore réunion
 import { HttpServerRequest } from '@effect/platform'
 import { asc, desc, eq } from 'drizzle-orm'
 import { Effect, type Schema } from 'effect'
 import { meetings, users } from '../../../db/schema.js'
-import { withDb } from '../../../db/service.js'
+import { type DatabaseError, withDb } from '../../../db/service.js'
+import {
+  matchSeedByDate,
+  readMeetingsSnapshot,
+  scanMeetingAudioFiles,
+  sheetMemberAddresses,
+  withDegraded,
+  writeMeetingsSnapshot,
+} from '../../../degraded.js'
 import {
   deleteMeetingAudioFile,
   generateMeetingFileKey,
+  MEDIA_DOWNLOAD_SIGN_TTL_SEC,
   MEDIA_MAX_BYTES,
   MEDIA_UPLOAD_MAX_AGE_MS,
   mediaConfig,
@@ -15,6 +25,7 @@ import {
   signedMediaGetPath,
   supabaseCreateUploadUrl,
   supabaseObjectSize,
+  supabaseSignDownload,
 } from '../../../media.js'
 import { AuthForbidden, isAdminAddress, requireAdmin, verifyWalletRequest } from '../../../services/auth/service.js'
 import type { CreateMeetingBody, MeetingUploadCompleteBody, MeetingUploadUrlBody, UpdateMeetingBody } from '../api.js'
@@ -57,10 +68,88 @@ export const handleMeetings = () =>
   Effect.gen(function* () {
     const request = yield* HttpServerRequest.HttpServerRequest
     const signer = yield* verifyWalletRequest(request)
-    yield* requireMemberOrAdmin(signer)
-    const rows = yield* withDb((db) => db.select().from(meetings).orderBy(desc(meetings.date), desc(meetings.id)))
-    return rows.map((row) => toMeeting(row))
+    return yield* withDegraded(
+      Effect.gen(function* () {
+        yield* requireMemberOrAdmin(signer)
+        const rows = yield* withDb((db) => db.select().from(meetings).orderBy(desc(meetings.date), desc(meetings.id)))
+        const supabase = mediaConfig()?.supabase
+        if (supabase) writeMeetingsSnapshot(supabase, rows)
+        return rows.map((row) => toMeeting(row))
+      }),
+      (dbError) => degradedMeetings(signer, dbError),
+    )
   })
+
+/* Database-less reconstruction: objects are listed straight off the Supabase
+ * bucket and metadata comes from the write-through snapshot object when one
+ * exists, else from the committed seed — strict keys and archived
+ * `FiMs Meeting <date>` names both resolve without any guessing. The audio
+ * URL is a direct signed download URL: the same-origin /media redirect only
+ * accepts strict keys, which the archived copies do not use. */
+type DegradedMeeting = {
+  audioBytes: number | null
+  audioMime: string | null
+  audioUrl: string | null
+  date: string
+  durationSec: number | null
+  id: number
+  notes: string
+  title: string
+}
+
+function degradedMeetings(signer: string, dbError: DatabaseError) {
+  return Effect.gen(function* () {
+    const config = mediaConfig()
+    // No object storage configured → there is nothing to reconstruct from;
+    // surface the original database failure instead of a misleading empty list.
+    if (!config?.supabase) return yield* Effect.fail(dbError)
+    const allowed = isAdminAddress(signer) || (yield* Effect.promise(() => sheetMemberAddresses())).has(signer)
+    if (!allowed) return yield* Effect.fail(new AuthForbidden({ address: signer }))
+    const supabase = config.supabase
+    const [scanned, snapshot] = yield* Effect.promise(() =>
+      Promise.all([scanMeetingAudioFiles(supabase), readMeetingsSnapshot(supabase)]),
+    )
+    const signAll = (entries: Array<{ audioFile: string }>) =>
+      Effect.promise(() =>
+        Promise.all(entries.map((e) => supabaseSignDownload(supabase, e.audioFile, MEDIA_DOWNLOAD_SIGN_TTL_SEC))),
+      )
+
+    const strictRe = /^meeting-(\d+)-[0-9a-f]{16}\.[a-z0-9]+$/
+    if (snapshot) {
+      const present = new Set(scanned.map((s) => s.file))
+      const rows = snapshot.filter((row) => row.audioFile && present.has(row.audioFile))
+      const signed = yield* signAll(rows.map((row) => ({ audioFile: row.audioFile as string })))
+      return rows.map(
+        (row, i): DegradedMeeting => ({
+          audioBytes: row.audioBytes,
+          audioMime: row.audioMime,
+          audioUrl: signed[i] ?? null,
+          date: row.date,
+          durationSec: row.durationSec,
+          id: row.id,
+          notes: row.notes,
+          title: row.title,
+        }),
+      )
+    }
+
+    const signed = yield* signAll(scanned.map((s) => ({ audioFile: s.file })))
+    return scanned.map((audio, i): DegradedMeeting => {
+      const strict = strictRe.exec(audio.file)
+      const meta = matchSeedByDate(audio.file)
+      return {
+        audioBytes: audio.bytes || null,
+        audioMime: audio.file.endsWith('.mp3') ? 'audio/mpeg' : 'audio/mp4',
+        audioUrl: signed[i] ?? null,
+        date: meta?.date ?? (audio.mtime || '').slice(0, 10),
+        durationSec: meta?.durationSec ?? null,
+        id: strict ? Number(strict[1]) : 0 - i,
+        notes: meta?.notes ?? '',
+        title: meta?.title ?? 'Réunion FiMs',
+      }
+    })
+  })
+}
 
 export const handleCreateMeeting = ({ payload }: { payload: Schema.Schema.Type<typeof CreateMeetingBody> }) =>
   Effect.gen(function* () {

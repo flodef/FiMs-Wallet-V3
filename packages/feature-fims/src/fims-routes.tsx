@@ -2,9 +2,10 @@ import { useAccountActive } from '@workspace/db-react/use-account-active'
 import { useIsAdmin } from '@workspace/db-react/use-is-admin'
 import { useNetworkActive } from '@workspace/db-react/use-network-active'
 import { useTranslation } from '@workspace/i18n'
+import { Alert, AlertDescription } from '@workspace/ui/components/alert'
 import { UiPage } from '@workspace/ui/components/ui-page'
 import { UiTabRoutes } from '@workspace/ui/components/ui-tab-routes'
-import { useFimsMember } from './data-access/use-fims.tsx'
+import { useFimsHealth, useFimsMember } from './data-access/use-fims.tsx'
 import { useSnsResolveDomain } from './data-access/use-sns-domain.tsx'
 import { FIMS_AUDIT_URL, FIMS_TREASURY_ADDRESS, FIMS_TREASURY_DOMAIN } from './fims-constants.ts'
 import { FimsFeatureAdmin } from './fims-feature-admin.tsx'
@@ -24,8 +25,14 @@ export default function FimsRoutes() {
   const network = useNetworkActive()
   const isAdmin = useIsAdmin()
   const { member } = useFimsMember(account.publicKey, account, !isAdmin)
+  const health = useFimsHealth()
   return (
     <UiPage>
+      {health.data?.degraded ? (
+        <Alert className="mb-4" variant="warning">
+          <AlertDescription>{t(($) => $.degradedBanner)}</AlertDescription>
+        </Alert>
+      ) : null}
       <UiTabRoutes
         basePath="/fims"
         className="mb-4 items-center lg:mb-6"

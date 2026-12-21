@@ -3,6 +3,7 @@ import { and, asc, eq, getTableColumns, ilike, sql } from 'drizzle-orm'
 import { Effect, Option, type Schema } from 'effect'
 import { userAddresses, users } from '../../../db/schema.js'
 import { withDb } from '../../../db/service.js'
+import { sheetMembers, withDegraded } from '../../../degraded.js'
 import { syncChainWebhookAddresses } from '../../../helius.js'
 import {
   AuthForbidden,
@@ -44,42 +45,80 @@ export const handleUsers = ({
     const signer = yield* optionalWalletRequest(request)
     const signerAddress = Option.getOrNull(signer)
     const { limit, offset } = pageParams(urlParams)
-    return yield* withDb((db) =>
-      db
-        .select({
-          ...getTableColumns(users),
+    return yield* withDegraded(
+      withDb((db) =>
+        db
+          .select({
+            ...getTableColumns(users),
 
-          // All linked addresses (canonical + aliases) so the client
-          // can recognize a member from any of its wallets.
-          addresses: sql<
-            string[]
-          >`array_prepend(${users.address}, coalesce((select array_agg(${userAddresses.address}) from ${userAddresses} where ${userAddresses.userId} = ${users.id}), '{}'))`.as(
-            'addresses',
-          ),
-          // A member's intended risk allocation is personal finance info:
-          // only the member (any linked wallet) and admins see it — the
-          // public directory does not need it (audit L-4).
-          riskTarget: sql<number | null>`case when ${
-            signerAddress === null
-              ? sql`false`
-              : isAdminAddress(signerAddress)
-                ? sql`true`
-                : addressLinkedToUser(signerAddress)
-          } then ${users.riskTarget} else null end`.as('risk_target'),
-        })
-        .from(users)
-        .where(
-          and(
-            urlParams.name ? ilike(users.name, urlParams.name) : undefined,
-            urlParams.address ? addressLinkedToUser(urlParams.address) : undefined,
-            visibilityFilter(signer),
-          ),
-        )
-        .orderBy(asc(users.id))
-        .limit(limit)
-        .offset(offset),
+            // All linked addresses (canonical + aliases) so the client
+            // can recognize a member from any of its wallets.
+            addresses: sql<
+              string[]
+            >`array_prepend(${users.address}, coalesce((select array_agg(${userAddresses.address}) from ${userAddresses} where ${userAddresses.userId} = ${users.id}), '{}'))`.as(
+              'addresses',
+            ),
+            // A member's intended risk allocation is personal finance info:
+            // only the member (any linked wallet) and admins see it — the
+            // public directory does not need it (audit L-4).
+            riskTarget: sql<number | null>`case when ${
+              signerAddress === null
+                ? sql`false`
+                : isAdminAddress(signerAddress)
+                  ? sql`true`
+                  : addressLinkedToUser(signerAddress)
+            } then ${users.riskTarget} else null end`.as('risk_target'),
+          })
+          .from(users)
+          .where(
+            and(
+              urlParams.name ? ilike(users.name, urlParams.name) : undefined,
+              urlParams.address ? addressLinkedToUser(urlParams.address) : undefined,
+              visibilityFilter(signer),
+            ),
+          )
+          .orderBy(asc(users.id))
+          .limit(limit)
+          .offset(offset),
+      ),
+      () => degradedUsers(signerAddress, urlParams, limit, offset),
     )
   })
+
+/* Sheet-backed member directory for database outages: the Portfolio tab is
+ * the same source the v1 app served this page from. Visibility rules are
+ * replicated — anonymous or non-member callers see public members plus
+ * themselves, admins see everyone. */
+function degradedUsers(
+  signerAddress: string | null,
+  urlParams: { address?: string | undefined; name?: string | undefined },
+  limit: number,
+  offset: number,
+) {
+  return Effect.promise(async () => {
+    const members = await sheetMembers()
+    const admin = signerAddress !== null && isAdminAddress(signerAddress)
+    const visible = members.filter((m) => admin || m.isPublic || (!!signerAddress && m.address === signerAddress))
+    const filtered = visible.filter(
+      (m) =>
+        (!urlParams.name || m.name.toLowerCase().includes(urlParams.name.toLowerCase())) &&
+        (!urlParams.address || m.address === urlParams.address),
+    )
+    const now = new Date()
+    return filtered.slice(offset, offset + limit).map((m) => ({
+      address: m.address,
+      addresses: m.address ? [m.address] : [],
+      createdAt: now,
+      id: m.id,
+      isPro: false,
+      isPublic: m.isPublic,
+      name: m.name,
+      profileUpdatedAt: null,
+      riskTarget: null,
+      updatedAt: now,
+    }))
+  })
+}
 
 export const handleCreateUser = ({ payload }: { payload: Schema.Schema.Type<typeof CreateUserBody> }) =>
   Effect.gen(function* () {
