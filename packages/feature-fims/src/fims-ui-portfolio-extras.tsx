@@ -57,6 +57,8 @@ export function FimsUiPortfolioExtras({
 
   const invested = Math.max(0, summary?.invested ?? 0)
   const profit = summary?.profit ?? 0
+  // In database-rescue mode invested/profit are null: the bar below is not
+  // rendered at all (unknown must not look like zero) — see the gate.
   const gains = Math.max(0, profit)
   const loss = Math.min(0, profit)
   const barTotal = invested + gains - loss || 1
@@ -131,7 +133,7 @@ export function FimsUiPortfolioExtras({
         </Button>
       </div>
 
-      {summary ? (
+      {summary && summary.invested != null && summary.profit != null ? (
         <div className="space-y-1">
           <div className="flex h-3 w-full overflow-hidden rounded-full bg-muted">
             <div className="bg-muted-foreground/60" style={{ width: `${(invested / barTotal) * 100}%` }} />
