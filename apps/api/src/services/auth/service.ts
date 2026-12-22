@@ -71,7 +71,16 @@ function verifyBearerSession(request: HttpServerRequest.HttpServerRequest) {
     const rows = yield* Effect.tryPromise({
       catch: (cause) => new DatabaseError({ cause }),
       try: () => db.select().from(fimsSessions).where(eq(fimsSessions.tokenHash, tokenHash)).limit(1),
-    })
+    }).pipe(
+      // Database down means database-backed tokens are UNVERIFIABLE, not
+      // valid: answer a plain 401 so clients drop the stale token and retry
+      // anonymously instead of eating a 500. No privilege is granted either
+      // way, so this stays fail-closed.
+      Effect.catchIf(
+        (error) => error instanceof DatabaseError && isInfraDbError((error as DatabaseError).cause),
+        () => Effect.fail(new AuthUnauthorized({ reason: 'session unverifiable while database is unreachable' })),
+      ),
+    )
     const row = rows[0]
     if (!row) return yield* Effect.fail(new AuthUnauthorized({ reason: 'unknown session token' }))
     if (row.expiresAt.getTime() < Date.now())

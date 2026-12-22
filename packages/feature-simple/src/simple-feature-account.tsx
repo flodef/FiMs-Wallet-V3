@@ -1,7 +1,9 @@
 import type { Account } from '@workspace/db/account/account'
 import {
+  useFimsEndpoint,
   useFimsMember,
   useFimsMemberSummary,
+  useFimsSignIn,
   useFimsTokens,
   useFimsTransactions,
 } from '@workspace/feature-fims/data-access/use-fims'
@@ -9,9 +11,12 @@ import { useFimsCurrency } from '@workspace/feature-fims/data-access/use-fims-cu
 import { computeFimsPositions } from '@workspace/feature-fims/fims-positions'
 import { useTranslation } from '@workspace/i18n'
 import { formatNumber } from '@workspace/i18n/format'
+import { fimsStoredSessionToken } from '@workspace/solana-client/fims-session'
+import { Button } from '@workspace/ui/components/button'
 import { Skeleton } from '@workspace/ui/components/skeleton'
 import { cn } from '@workspace/ui/lib/utils'
 import { useMemo } from 'react'
+import { useSimpleAccount } from './simple-shell.tsx'
 import { SimpleUiAvatar } from './simple-ui-avatar.tsx'
 import { SimpleUiTokenIcon } from './simple-ui-token-icon.tsx'
 
@@ -86,10 +91,34 @@ function AssetRow({
   )
 }
 
+// Empty state: either this wallet really belongs to no member, or it belongs
+// to a PRIVATE member and anonymous reads cannot prove it. The sign-in button
+// covers the second case — one explicit signature, then everything refetches.
+function SimpleAccountEmpty({ account }: { account: Account }) {
+  const { t } = useTranslation('simple')
+  const apiEndpoint = useFimsEndpoint()
+  const signIn = useFimsSignIn(account)
+  const hasToken = !!fimsStoredSessionToken(apiEndpoint, account.publicKey)
+  return (
+    <div className="flex flex-col items-center gap-4 pt-10 text-center">
+      <p className="text-muted-foreground">{t(($) => $.accountEmpty)}</p>
+      {hasToken ? null : (
+        <div className="flex flex-col items-center gap-2 rounded-2xl border border-border bg-card p-4">
+          <p className="text-muted-foreground text-sm">{t(($) => $.accountSignInBody)}</p>
+          <Button disabled={signIn.isPending} onClick={() => signIn.mutate()} type="button">
+            {signIn.isPending ? t(($) => $.accountSignInPending) : t(($) => $.accountSignInAction)}
+          </Button>
+        </div>
+      )}
+    </div>
+  )
+}
+
 // Beginner "Mon Compte" — v1 parity: identity header, total + yield, invested
 // / gains / volatility / risk lines, then the per-asset list with logo, price,
 // invested, gains, units and value.
-export function SimpleFeatureAccount({ account }: { account: Account }) {
+export function SimpleFeatureAccount() {
+  const account = useSimpleAccount()
   const { t } = useTranslation('simple')
   const { format } = useFimsCurrency()
   const memberQuery = useFimsMember(account.publicKey, account)
@@ -135,7 +164,7 @@ export function SimpleFeatureAccount({ account }: { account: Account }) {
 
   const data = summary.data
   if (!member || !data) {
-    return <p className="pt-10 text-center text-muted-foreground">{t(($) => $.accountEmpty)}</p>
+    return <SimpleAccountEmpty account={account} />
   }
 
   const profitPositive = (data.profit ?? 0) >= 0

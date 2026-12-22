@@ -18,7 +18,7 @@ export function SettingsFeatureGeneralUiMode() {
   async function handleChange(mode: string) {
     await setUiMode(mode)
     if (mode === 'simple') {
-      await navigate('/simple')
+      await navigate('/account')
     }
   }
 

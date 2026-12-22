@@ -1,5 +1,10 @@
 import { getBase64Decoder, type MessagePartialSigner } from '@solana/kit'
-import { fimsInvalidateSession, fimsSessionToken } from '@workspace/solana-client/fims-session'
+import {
+  fimsDropStoredSession,
+  fimsInvalidateSession,
+  fimsSessionToken,
+  fimsStoredSessionToken,
+} from '@workspace/solana-client/fims-session'
 import { sameBytes, signContentBytes } from '@workspace/solana-client/sign-content'
 import { canonicalResource } from './fims-canonical-query.ts'
 
@@ -319,6 +324,50 @@ export async function fimsSignedGetAll<T>(
   params?: Record<string, string>,
 ): Promise<T[]> {
   return fimsGetAll<T>(apiEndpoint, path, params, (p) => fimsSignedGet<T[]>(apiEndpoint, signer, path, p))
+}
+
+// Read-path fetch that never touches the wallet: uses the persisted bearer
+// token when one exists, degrades to anonymous otherwise, and drops the token
+// on a 401 instead of re-signing. Interactive sign-in is an explicit user
+// action — never a side effect of rendering a page.
+export async function fimsTokenGet<T>(
+  apiEndpoint: string,
+  address: string,
+  path: string,
+  params?: Record<string, string>,
+): Promise<T> {
+  const url = new URL(`${apiEndpoint.replace(/\/+$/, '')}/fims${path}`)
+  for (const [key, value] of Object.entries(params ?? {})) {
+    url.searchParams.set(key, value)
+  }
+  const token = fimsStoredSessionToken(apiEndpoint, address)
+  if (token) {
+    const res = await fetch(url, { headers: { authorization: `Bearer ${token}` } })
+    if (res.ok) return (await res.json()) as T
+    if (res.status === 401) {
+      // Unknown or expired server-side: drop it and serve what an anonymous
+      // caller may see — the sign-in affordance appears where data is missing.
+      fimsDropStoredSession(apiEndpoint, address)
+    } else {
+      const text = await res.text()
+      throw new FimsApiError(res.status, text.slice(0, 200))
+    }
+  }
+  const res = await fetch(url)
+  if (!res.ok) {
+    const text = await res.text()
+    throw new FimsApiError(res.status, text.slice(0, 200))
+  }
+  return (await res.json()) as T
+}
+
+export async function fimsTokenGetAll<T>(
+  apiEndpoint: string,
+  address: string,
+  path: string,
+  params?: Record<string, string>,
+): Promise<T[]> {
+  return fimsGetAll<T>(apiEndpoint, path, params, (p) => fimsTokenGet<T[]>(apiEndpoint, address, path, p))
 }
 
 // Canonical consent message the NEW wallet signs to accept being linked to a

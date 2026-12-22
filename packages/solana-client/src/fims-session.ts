@@ -97,6 +97,29 @@ export function fimsRetrySession(apiEndpoint: string, address: string): void {
   fimsDropSession(apiEndpoint, address)
 }
 
+// Synchronous read of the persisted bearer token — no signer, no prompt, no
+// mint. Read-path queries use ONLY this: a data fetch must never trigger an
+// interactive wallet operation, because a pending signature popup wedges the
+// query forever (infinite skeleton) and an unsolicited popup trains the user
+// to click blind. Expired-looking tokens are still returned: the server
+// sliding-renews them, and a real 401 drops the token at the caller.
+export function fimsStoredSessionToken(apiEndpoint: string, address: string): string | null {
+  try {
+    const stored = JSON.parse(localStorage.getItem(`fims.session|${apiEndpoint}|${address}`) ?? 'null') as null | {
+      expiresAt: string
+      token: string
+    }
+    return stored?.token ?? null
+  } catch {
+    return null
+  }
+}
+
+// Address-based drop for the read path (no signer object at hand there).
+export function fimsDropStoredSession(apiEndpoint: string, address: string): void {
+  fimsDropSession(apiEndpoint, address)
+}
+
 export async function fimsSessionToken(apiEndpoint: string, signer: MessagePartialSigner): Promise<string> {
   const key = `${apiEndpoint}|${signer.address}`
   const blocked = getFimsSessionFailure(apiEndpoint, signer.address)

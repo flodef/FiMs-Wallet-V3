@@ -1,7 +1,8 @@
 import { expect, test } from '@playwright/test'
 
 // Smoke: a wallet-standard extension connects from onboarding and the app
-// opens straight into the wallet view (the onboarding loop regression).
+// opens straight into the beginner account view (the onboarding loop
+// regression — expert mode is opt-in and tested in the other specs).
 // The fake wallet registers itself through the standard window event before
 // the app boots — the same mechanism a real extension uses.
 const FAKE_ADDRESS = '5F86TNSTre3CYwZd1wELsGQGhqG2HkN3d8zxhbyBSnzm'
@@ -54,5 +55,5 @@ test('onboarding - connect an external wallet opens the app', async ({ page }) =
     .locator('div[data-slot="item"], div[role="listitem"], li', { hasText: 'E2E External Wallet' })
     .getByRole('button')
     .click()
-  await expect(page).toHaveURL(/\/portfolio/)
+  await expect(page).toHaveURL(/#\/account/)
 })

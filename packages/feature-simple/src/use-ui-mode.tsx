@@ -20,7 +20,7 @@ export function useUiModeSwitch() {
   return useCallback(
     async (mode: UiMode) => {
       await setMode(mode)
-      navigate(mode === 'simple' ? '/simple' : '/portfolio', { replace: true })
+      navigate(mode === 'simple' ? '/account' : '/portfolio', { replace: true })
     },
     [setMode, navigate],
   )

@@ -1,9 +1,11 @@
 import { useIsAdmin } from '@workspace/db-react/use-is-admin'
 import { useNetworkActive } from '@workspace/db-react/use-network-active'
 import { useSetting } from '@workspace/db-react/use-setting'
+import { FimsExpertAutoSignIn } from '@workspace/feature-fims/fims-expert-auto-sign-in'
 import { FimsFeatureGasTopup } from '@workspace/feature-fims/fims-feature-gas-topup'
 import { FimsFeatureRentReclaim } from '@workspace/feature-fims/fims-feature-rent-reclaim'
 import { FimsFeatureSolExcess } from '@workspace/feature-fims/fims-feature-sol-excess'
+import { useDemoState } from '@workspace/feature-onboarding/demo/demo-store'
 import { useTranslation } from '@workspace/i18n'
 import {
   DropdownMenu,
@@ -16,7 +18,7 @@ import type { UiIconName } from '@workspace/ui/components/ui-icon-map'
 import { getColorByName } from '@workspace/ui/lib/get-initials-colors'
 import { cn } from '@workspace/ui/lib/utils'
 import { useMemo } from 'react'
-import { NavLink, Outlet, useLocation, useNavigate } from 'react-router'
+import { Navigate, NavLink, Outlet, useLocation, useNavigate } from 'react-router'
 import { isShellNavLinkActive } from './shell-nav.ts'
 import { ShellUiBetaBanner } from './shell-ui-beta-banner.tsx'
 import { ShellUiCommandMenu } from './shell-ui-command-menu.tsx'
@@ -33,6 +35,8 @@ export interface ShellLayoutLink {
 
 export function ShellUiLayout() {
   const activeNetwork = useNetworkActive()
+  const [uiMode] = useSetting('uiMode')
+  const demo = useDemoState()
   const [wallpaper] = useSetting('themeWallpaper')
   const { border } = useMemo(() => getColorByName(activeNetwork.color ?? 'green'), [activeNetwork])
   const { t } = useTranslation('shell')
@@ -70,6 +74,13 @@ export function ShellUiLayout() {
     </NavLink>
   )
 
+  // The expert shell is opt-in only: beginner-mode users who land here (old
+  // bookmarks, shared links) bounce back to the simple account page. The demo
+  // tour is the one exception — it IS a guided visit of the expert interface.
+  if (uiMode !== 'expert' && !demo.active) {
+    return <Navigate replace to="/account" />
+  }
+
   return (
     <div className="relative flex h-full flex-col items-stretch justify-between">
       {wallpaper ? (
@@ -84,6 +95,7 @@ export function ShellUiLayout() {
         </>
       ) : null}
       <ShellUiCommandMenu />
+      <FimsExpertAutoSignIn />
       {/* Proactive FiMs prompts only make sense on mainnet: the quotes and
           conversions go through Jupiter, and an auto-open dialog on
           devnet/localnet breaks scripted flows (e2e) and nags testers. */}

@@ -33,7 +33,21 @@ const FimsModals = lazy(() => import('@workspace/feature-fims/fims-modals'))
 const ToolsRoutes = lazy(() => import('@workspace/feature-tools/tools-routes'))
 const SettingsFeatureReset = lazy(() => import('@workspace/feature-settings/settings-feature-reset'))
 const SettingsRoutes = lazy(() => import('@workspace/feature-settings/settings-routes'))
-const SimpleRoutes = lazy(() => import('@workspace/feature-simple/simple-routes'))
+const SimpleShell = lazy(() =>
+  import('@workspace/feature-simple/simple-shell').then((m) => ({ default: m.SimpleShell })),
+)
+const SimpleFeatureAccount = lazy(() =>
+  import('@workspace/feature-simple/simple-feature-account').then((m) => ({ default: m.SimpleFeatureAccount })),
+)
+const SimpleFeatureInvest = lazy(() =>
+  import('@workspace/feature-simple/simple-feature-invest').then((m) => ({ default: m.SimpleFeatureInvest })),
+)
+const SimpleFeatureProfile = lazy(() =>
+  import('@workspace/feature-simple/simple-feature-profile').then((m) => ({ default: m.SimpleFeatureProfile })),
+)
+const SimpleFeatureSection = lazy(() =>
+  import('@workspace/feature-simple/simple-feature-section').then((m) => ({ default: m.SimpleFeatureSection })),
+)
 const RequestRoutes = lazy(() => import('@workspace/feature-request/request-routes'))
 
 function IndexRedirect() {
@@ -41,7 +55,7 @@ function IndexRedirect() {
   // Beginner mode is the default: only explicit expert users land on the
   // portfolio shell. The escape hatch lives in the simple profile tab and in
   // the expert settings.
-  return <Navigate replace to={uiMode === 'expert' ? '/portfolio' : '/simple'} />
+  return <Navigate replace to={uiMode === 'expert' ? '/portfolio' : '/account'} />
 }
 
 function getRoutes() {
@@ -111,9 +125,21 @@ function getAppRoutes(): RouteObject[] {
       ],
       element: <ShellUiLayout />,
     },
-    // Simple mode is its own shell: none of the expert chrome (header,
-    // footer nav, network banners) wraps it.
-    { element: <SimpleRoutes />, path: 'simple/*' },
+    // Simple mode is its own shell at clean root-level paths: none of the
+    // expert chrome (header, footer nav, network banners) wraps it. The FiMs
+    // tab lives at /community — bare /fims stays the expert dashboard entry.
+    {
+      children: [
+        { element: <SimpleFeatureAccount />, path: 'account' },
+        { element: <SimpleFeatureInvest />, path: 'invest' },
+        { element: <SimpleFeatureSection section="transactions" />, path: 'transactions' },
+        { element: <SimpleFeatureSection section="fims" />, path: 'community' },
+        { element: <SimpleFeatureProfile />, path: 'profile' },
+      ],
+      element: <SimpleShell />,
+    },
+    // Legacy beginner-shell URLs from the first rollout redirect to account.
+    { element: <Navigate replace to="/account" />, path: 'simple/*' },
     { element: <FimsModals />, path: 'modals/*' },
     { element: <OnboardingRoutes redirectTo="/" />, path: 'onboarding/*' },
     { element: <SettingsFeatureReset />, path: 'reset' },

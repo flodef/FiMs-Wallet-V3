@@ -1,9 +1,9 @@
-import type { Account } from '@workspace/db/account/account'
 import { useTranslation } from '@workspace/i18n'
 import { Button } from '@workspace/ui/components/button'
 import { UiIcon } from '@workspace/ui/components/ui-icon'
 import { ellipsify } from '@workspace/ui/lib/ellipsify'
 import { toastSuccess } from '@workspace/ui/lib/toast-success'
+import { useSimpleAccount } from './simple-shell.tsx'
 import { SimpleUiAvatar } from './simple-ui-avatar.tsx'
 import { useUiModeSwitch } from './use-ui-mode.tsx'
 
@@ -11,7 +11,8 @@ import { useUiModeSwitch } from './use-ui-mode.tsx'
 // escape hatch. The full settings page (wallet management, CEX links,
 // avatar editing) lands with milestone M5 — but nobody must ever be trapped
 // in beginner mode, so the switch ships from day one.
-export function SimpleFeatureProfile({ account }: { account: Account }) {
+export function SimpleFeatureProfile() {
+  const account = useSimpleAccount()
   const { t } = useTranslation('simple')
   const switchMode = useUiModeSwitch()
 

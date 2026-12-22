@@ -4,6 +4,7 @@ import { useAccountMessageSigner } from '@workspace/db-react/use-account-message
 import { useIsAdmin } from '@workspace/db-react/use-is-admin'
 import { useSetting } from '@workspace/db-react/use-setting'
 import { env } from '@workspace/env/env'
+import { fimsRetrySession, fimsSessionToken } from '@workspace/solana-client/fims-session'
 import { useRef } from 'react'
 import type {
   FimsAddressBookEntry,
@@ -32,8 +33,8 @@ import {
   fimsLinkAddressMessage,
   fimsSignContent,
   fimsSignedFetch,
-  fimsSignedGet,
-  fimsSignedGetAll,
+  fimsTokenGet,
+  fimsTokenGetAll,
 } from '../fims-api.ts'
 
 export function useFimsEndpoint() {
@@ -64,38 +65,26 @@ export function useFimsUsers(params?: { address?: string }) {
   })
 }
 
-// Member-scoped reads are signed when an account is provided: the API only
-// serves a private member's data to the owner (signed) or an admin. Signing
-// failures (e.g. locked vault, watched account) fall back to anonymous reads.
+// Member-scoped reads NEVER resolve the wallet signer: they use the persisted
+// session token when one exists and degrade to anonymous otherwise. Resolving
+// a signer inside a query means a connect/sign popup can wedge the render
+// forever (infinite skeleton) or spam the user unsolicited — sign-in is an
+// explicit action, never a side effect of reading data.
 export function useFimsSignedGet(account: Account | undefined) {
   const apiEndpoint = useFimsEndpoint()
-  const messageSigner = useAccountMessageSigner()
   return async <T,>(path: string, params?: Record<string, string>): Promise<T> => {
     if (!account || account.type === 'Watched') return fimsGet<T>(apiEndpoint, path, params)
-    try {
-      const signer = await messageSigner(account)
-      return await fimsSignedGet<T>(apiEndpoint, signer, path, params)
-    } catch (error) {
-      if (error instanceof FimsApiError) throw error
-      return fimsGet<T>(apiEndpoint, path, params)
-    }
+    return fimsTokenGet<T>(apiEndpoint, account.publicKey, path, params)
   }
 }
 
-// Same fallback logic as useFimsSignedGet, but walks every page so callers
-// keep receiving full datasets now that list endpoints are paginated.
+// Same logic as useFimsSignedGet, but walks every page so callers keep
+// receiving full datasets now that list endpoints are paginated.
 export function useFimsSignedGetAll(account: Account | undefined) {
   const apiEndpoint = useFimsEndpoint()
-  const messageSigner = useAccountMessageSigner()
   return async <T,>(path: string, params?: Record<string, string>): Promise<T[]> => {
     if (!account || account.type === 'Watched') return fimsGetAll<T>(apiEndpoint, path, params)
-    try {
-      const signer = await messageSigner(account)
-      return await fimsSignedGetAll<T>(apiEndpoint, signer, path, params)
-    } catch (error) {
-      if (error instanceof FimsApiError) throw error
-      return fimsGetAll<T>(apiEndpoint, path, params)
-    }
+    return fimsTokenGetAll<T>(apiEndpoint, account.publicKey, path, params)
   }
 }
 
@@ -260,6 +249,25 @@ export function useFimsMeetingUploadComplete(account: Account) {
       sha256: string
     }) => signedFetch<FimsMeeting>('POST', `/meetings/${id}/upload-complete`, { bytes, file, mime, sha256 }),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['fims', 'meetings'] }),
+  })
+}
+
+// Explicit sign-in: the ONLY place a session mint should happen outside a
+// write. The user clicks, expects one signature, the mint runs, and every
+// fims query refetches — reads then pick the stored token up transparently.
+export function useFimsSignIn(account: Account) {
+  const apiEndpoint = useFimsEndpoint()
+  const messageSigner = useAccountMessageSigner()
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: async () => {
+      const signer = await messageSigner(account)
+      // Clear any circuit-breaker/stale-token state first: this click IS the
+      // user asking for a fresh prompt, so prior failures must not block it.
+      fimsRetrySession(apiEndpoint, signer.address)
+      await fimsSessionToken(apiEndpoint, signer)
+    },
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['fims'] }),
   })
 }
 
