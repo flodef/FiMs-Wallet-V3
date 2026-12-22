@@ -1,5 +1,18 @@
 # Agent Guidelines for FiMs Wallet
 
+## Product directive — v1 parity is the floor
+
+**v3 = v1 + more features (wallet, exchange, multi-wallet, meetings, votes…), never less.**
+The v1 UI richness is the accepted baseline — do not reinvent or simplify it away. When building simple-mode pages, port the v1 presentation first (asset rows with logo/price/invested/gains/units/value, volatility+risk lines, yields), then extend. Delivering less than v1 is not acceptable to the user.
+
+## Simple mode (feature-simple)
+
+- Beginner shell at `/#/simple` — 5 bottom-nav tabs: account / invest / transactions / community (FiMs) / profile. Expert mode = the existing portfolio/fims shell, worked on later.
+- `uiMode` setting governs routing: only explicit `simple` users land on `/simple` for now (rollout guard in IndexRedirect); when the mode is feature-complete the default flips so unset users get simple and expert becomes opt-in.
+- Reuse the existing data hooks (`useFimsMember`, `useFimsMemberSummary`, `useFimsTransactions`, `computeFimsPositions`) — never duplicate ledger math.
+- i18n keys must be statically visible for the extractor — no dynamic indexing `t(($) => $[key])`, it silently wipes translations.
+- Member avatars: display ready in `simple-ui-avatar.tsx` (initials gradient → Gravatar → uploaded photo). Upload/crop pipeline ported from the staffing app (the crop-modal pattern) but **needs the users.email + users.avatar columns — migration pending the January Neon reset**, then API endpoints + Supabase storage wiring.
+
 ## Deployment & Infrastructure
 
 - **The app deploys on Vercel** (project `fims-wallet-v3`, git-linked to `flodef/FiMs-Wallet-V3` — a push to `main` auto-deploys production; never use `vercel --prod`): the catch-all `api/[...path].ts` forwards `/api/*` to the Effect HttpApi (`apps/api`) and `apps/web` builds to static. `server.ts`, `railway.json` and `apps/api/wrangler.jsonc` are legacy from the Railway interlude (trial expired 2026-12-17) — do not delete blindly, but never suggest `wrangler deploy` or Railway commands. Env vars live in the Vercel project settings — note the CLI masks them as `[SENSITIVE]` on `vercel env pull`, so hash comparisons against pulled values are meaningless. `RATE_LIMIT_IP_HEADER` must stay UNSET on Vercel so the default `x-vercel-forwarded-for` applies (Railway needed `x-forwarded-for`; copying it over would make rate limiting spoofable). Meeting audio lives in Supabase object storage (see the media paragraph in the env-var bullet).
