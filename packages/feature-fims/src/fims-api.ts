@@ -111,14 +111,17 @@ export interface FimsMemberPosition {
 }
 
 // Member summary recomputed server-side from the ledger — same formulas the
-// legacy spreadsheet applied (apps/api/src/member-stats.ts).
+// legacy spreadsheet applied (apps/api/src/member-stats.ts). In degraded
+// database mode the ledger is unreachable and only positions/total survive
+// (sheet-derived): invested, profit, donated and grossDeposits come back
+// null — never zero — and consumers must hide them.
 export interface FimsMemberSummary {
-  donated: number
+  donated: null | number
   durationDays: null | number
-  grossDeposits: number
-  invested: number
+  grossDeposits: null | number
+  invested: null | number
   positions: FimsMemberPosition[]
-  profit: number
+  profit: null | number
   profitRatio: null | number
   total: number
   yearlyRate: null | number

@@ -6,7 +6,7 @@ import {
   useFimsTransactions,
 } from '@workspace/feature-fims/data-access/use-fims'
 import { useFimsCurrency } from '@workspace/feature-fims/data-access/use-fims-currency'
-import { computeFimsPositions, type FimsPosition } from '@workspace/feature-fims/fims-positions'
+import { computeFimsPositions } from '@workspace/feature-fims/fims-positions'
 import { useTranslation } from '@workspace/i18n'
 import { formatNumber } from '@workspace/i18n/format'
 import { Skeleton } from '@workspace/ui/components/skeleton'
@@ -29,29 +29,50 @@ function riskLevel(volatility: number): 'high' | 'low' | 'medium' | 'veryHigh' |
   return 'veryLow'
 }
 
-function AssetRow({ position, mint, price }: { mint: null | string; position: FimsPosition; price: null | number }) {
+// Display shape unifying ledger-computed positions (healthy mode: invested
+// and pnl known) with sheet fallback positions (degraded mode: units and
+// value only — invested/pnl are null and hidden, never zeroed).
+interface SimpleAssetPosition {
+  currentValue: null | number
+  invested: null | number
+  pnl: null | number
+  symbol: string
+  units: number
+}
+
+function AssetRow({
+  position,
+  mint,
+  price,
+}: {
+  mint: null | string
+  position: SimpleAssetPosition
+  price: null | number
+}) {
   const { format } = useFimsCurrency()
   const { t } = useTranslation('simple')
-  const pnlPositive = position.pnl >= 0
+  const pnlPositive = (position.pnl ?? 0) >= 0
   return (
     <div className="flex items-start gap-3 px-4 py-3.5">
       <SimpleUiTokenIcon mint={mint} symbol={position.symbol} />
       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
         <span className="truncate font-medium">{position.symbol}</span>
         <span className="text-muted-foreground text-sm tabular-nums">{price != null ? format(price) : '—'}</span>
-        <span className="text-muted-foreground text-sm tabular-nums">
-          {t(($) => $.accountInvested)} {format(position.invested)}
-          {' · '}
-          <span
-            className={cn(
-              'font-medium',
-              pnlPositive ? 'text-green-600 dark:text-green-400' : 'text-red-600 dark:text-red-400',
-            )}
-          >
-            {position.pnl >= 0 ? t(($) => $.accountGains) : t(($) => $.accountLoss)} {pnlPositive ? '+' : ''}
-            {format(position.pnl)}
+        {position.invested != null && position.pnl != null ? (
+          <span className="text-muted-foreground text-sm tabular-nums">
+            {t(($) => $.accountInvested)} {format(position.invested)}
+            {' · '}
+            <span
+              className={cn(
+                'font-medium',
+                pnlPositive ? 'text-green-600 dark:text-green-400' : 'text-red-600 dark:text-red-400',
+              )}
+            >
+              {pnlPositive ? t(($) => $.accountGains) : t(($) => $.accountLoss)} {pnlPositive ? '+' : ''}
+              {format(position.pnl)}
+            </span>
           </span>
-        </span>
+        ) : null}
       </div>
       <div className="flex flex-col items-end gap-0.5">
         <span className="text-muted-foreground text-sm tabular-nums">
@@ -71,15 +92,25 @@ function AssetRow({ position, mint, price }: { mint: null | string; position: Fi
 export function SimpleFeatureAccount({ account }: { account: Account }) {
   const { t } = useTranslation('simple')
   const { format } = useFimsCurrency()
-  const { member } = useFimsMember(account.publicKey, account)
+  const memberQuery = useFimsMember(account.publicKey, account)
+  const member = memberQuery.member
   const summary = useFimsMemberSummary(member?.id, account)
   const tokens = useFimsTokens()
   const transactions = useFimsTransactions(member ? { userId: member.id } : undefined, account, !!member)
 
-  const positions = useMemo(
-    () => computeFimsPositions(transactions.data ?? [], tokens.data ?? []),
-    [transactions.data, tokens.data],
-  )
+  // Ledger positions are the truth when they load (per-asset invested/pnl).
+  // While they are unavailable — degraded database mode errors the
+  // transactions endpoint — the member summary still carries sheet-derived
+  // positions: same units and values, no cost basis. Never merge the two.
+  const positions: SimpleAssetPosition[] = useMemo(() => {
+    if (transactions.data) {
+      return computeFimsPositions(transactions.data, tokens.data ?? [])
+    }
+    return (summary.data?.positions ?? [])
+      .filter((p) => p.units > 0)
+      .map((p) => ({ currentValue: p.value, invested: null, pnl: null, symbol: p.symbol, units: p.units }))
+      .sort((a, b) => (b.currentValue ?? 0) - (a.currentValue ?? 0))
+  }, [transactions.data, tokens.data, summary.data])
 
   const tokenBySymbol = useMemo(() => new Map((tokens.data ?? []).map((token) => [token.symbol, token])), [tokens.data])
 
@@ -92,7 +123,7 @@ export function SimpleFeatureAccount({ account }: { account: Account }) {
     )
   }, [positions, tokenBySymbol])
 
-  if (summary.isLoading || transactions.isLoading) {
+  if (memberQuery.isLoading || summary.isLoading) {
     return (
       <div className="flex flex-col gap-6">
         <Skeleton className="h-12 w-48" />
@@ -103,11 +134,11 @@ export function SimpleFeatureAccount({ account }: { account: Account }) {
   }
 
   const data = summary.data
-  if (!data) {
+  if (!member || !data) {
     return <p className="pt-10 text-center text-muted-foreground">{t(($) => $.accountEmpty)}</p>
   }
 
-  const profitPositive = data.profit >= 0
+  const profitPositive = (data.profit ?? 0) >= 0
   const risk = volatility != null ? riskLevel(volatility) : null
 
   return (
@@ -136,19 +167,23 @@ export function SimpleFeatureAccount({ account }: { account: Account }) {
             </span>
           ) : null}
         </div>
-        <p className="text-muted-foreground text-sm tabular-nums">
-          {t(($) => $.accountInvested)} {format(data.invested)}
-        </p>
-        <p
-          className={cn(
-            'font-medium text-lg tabular-nums',
-            profitPositive ? 'text-green-600 dark:text-green-400' : 'text-red-600 dark:text-red-400',
-          )}
-        >
-          {t(($) => $.accountGains)} {profitPositive ? '+' : ''}
-          {format(data.profit)}
-          {data.profitRatio != null ? ` (${signedPercent(data.profitRatio)})` : ''}
-        </p>
+        {data.invested != null ? (
+          <p className="text-muted-foreground text-sm tabular-nums">
+            {t(($) => $.accountInvested)} {format(data.invested)}
+          </p>
+        ) : null}
+        {data.profit != null ? (
+          <p
+            className={cn(
+              'font-medium text-lg tabular-nums',
+              profitPositive ? 'text-green-600 dark:text-green-400' : 'text-red-600 dark:text-red-400',
+            )}
+          >
+            {t(($) => $.accountGains)} {profitPositive ? '+' : ''}
+            {format(data.profit)}
+            {data.profitRatio != null ? ` (${signedPercent(data.profitRatio)})` : ''}
+          </p>
+        ) : null}
         {volatility != null && risk ? (
           <p className="text-muted-foreground text-sm tabular-nums">
             {t(($) => $.accountVolatility)} : {(volatility * 100).toFixed(0)} % · {t(($) => $.accountRisk)} :{' '}

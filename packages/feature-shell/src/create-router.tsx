@@ -38,10 +38,10 @@ const RequestRoutes = lazy(() => import('@workspace/feature-request/request-rout
 
 function IndexRedirect() {
   const [uiMode] = useSetting('uiMode')
-  // Rollout safety: only explicit simple-mode users land on the beginner shell
-  // for now. Once the mode is feature-complete the default flips — unset users
-  // will resolve to /simple and expert becomes the opt-in.
-  return <Navigate replace to={uiMode === 'simple' ? '/simple' : '/portfolio'} />
+  // Beginner mode is the default: only explicit expert users land on the
+  // portfolio shell. The escape hatch lives in the simple profile tab and in
+  // the expert settings.
+  return <Navigate replace to={uiMode === 'expert' ? '/portfolio' : '/simple'} />
 }
 
 function getRoutes() {
@@ -99,7 +99,6 @@ function getAppRoutes(): RouteObject[] {
         { element: <FimsRoutes />, path: 'fims/*' },
         { element: <PortfolioRoutes />, path: 'portfolio/*' },
         { element: <SettingsRoutes />, path: 'settings/*' },
-        { element: <SimpleRoutes />, path: 'simple/*' },
         {
           element: (
             <AdminOnlyRoute>
@@ -112,8 +111,11 @@ function getAppRoutes(): RouteObject[] {
       ],
       element: <ShellUiLayout />,
     },
+    // Simple mode is its own shell: none of the expert chrome (header,
+    // footer nav, network banners) wraps it.
+    { element: <SimpleRoutes />, path: 'simple/*' },
     { element: <FimsModals />, path: 'modals/*' },
-    { element: <OnboardingRoutes redirectTo="/portfolio" />, path: 'onboarding/*' },
+    { element: <OnboardingRoutes redirectTo="/" />, path: 'onboarding/*' },
     { element: <SettingsFeatureReset />, path: 'reset' },
   ]
 }

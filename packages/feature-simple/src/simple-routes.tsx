@@ -4,6 +4,7 @@ import { UiLoaderFull } from '@workspace/ui/components/ui-loader-full'
 import { Navigate, Route, Routes } from 'react-router'
 import { SimpleFeatureAccount } from './simple-feature-account.tsx'
 import { SimpleFeaturePlaceholder } from './simple-feature-placeholder.tsx'
+import { SimpleFeatureProfile } from './simple-feature-profile.tsx'
 import { SimpleUiLayout } from './simple-ui-layout.tsx'
 
 export default function SimpleRoutes() {
@@ -20,7 +21,7 @@ export default function SimpleRoutes() {
         <Route element={<SimpleFeaturePlaceholder title={t(($) => $.navInvest)} />} path="invest" />
         <Route element={<SimpleFeaturePlaceholder title={t(($) => $.navTransactions)} />} path="transactions" />
         <Route element={<SimpleFeaturePlaceholder title={t(($) => $.navFims)} />} path="fims" />
-        <Route element={<SimpleFeaturePlaceholder title={t(($) => $.navProfile)} />} path="profile" />
+        <Route element={<SimpleFeatureProfile account={account} />} path="profile" />
       </Route>
     </Routes>
   )

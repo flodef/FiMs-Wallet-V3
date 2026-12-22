@@ -62,7 +62,15 @@ function resolveWalletSigner(account: Account): Promise<WalletStandardSigner> {
         name: wallet.name,
       })
     }
-    const { accounts } = await feature.connect()
+    // Silent connect ONLY: this resolution runs inside automatic background
+    // reads, so it must never prompt — an interactive connect here pops the
+    // wallet on every page load and loops forever when the user dismisses it
+    // (the rejection is retried by the next query). Already-authorized sites
+    // (via the explicit connect in settings) resolve without any popup; a
+    // revoked or never-authorized account fails fast and the read falls back
+    // to anonymous. Reconnecting is a user gesture and lives in the wallet
+    // connect UI, never in a data fetch.
+    const { accounts } = await feature.connect({ silent: true })
     const walletAccount = accounts.find((a) => a.address === account.publicKey)
     if (!walletAccount) {
       throw new AppError(
@@ -74,8 +82,16 @@ function resolveWalletSigner(account: Account): Promise<WalletStandardSigner> {
     return createWalletStandardSigner(wallet, walletAccount)
   })()
   signerCache.set(key, promise)
-  // A rejected resolution must not be cached forever — the next call retries.
-  promise.catch(() => signerCache.delete(key))
+  // Rejection cooldown: evicting a failed connect immediately means every
+  // follow-up query re-attempts it — with a wallet that ignores the silent
+  // flag that is one connect popup per query, forever. Keep the rejection
+  // cached for a minute instead: worst case is one popup per minute per
+  // account, and explicit reconnects go through the settings flow anyway.
+  promise.catch(() => {
+    setTimeout(() => {
+      if (signerCache.get(key) === promise) signerCache.delete(key)
+    }, 60_000)
+  })
   return promise
 }
 

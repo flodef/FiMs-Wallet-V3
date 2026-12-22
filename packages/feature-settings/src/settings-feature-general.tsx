@@ -11,6 +11,7 @@ import { SettingsFeatureGeneralPrivacy } from './settings-feature-general-privac
 import { SettingsFeatureGeneralSecurity } from './settings-feature-general-security.tsx'
 import { SettingsFeatureGeneralSendCap } from './settings-feature-general-send-cap.tsx'
 import { SettingsFeatureGeneralTheme } from './settings-feature-general-theme.tsx'
+import { SettingsFeatureGeneralUiMode } from './settings-feature-general-ui-mode.tsx'
 import { SettingsFeatureGeneralWallpaper } from './settings-feature-general-wallpaper.tsx'
 import { SettingsFeatureGeneralWithdrawal } from './settings-feature-general-withdrawal.tsx'
 
@@ -29,10 +30,11 @@ export function SettingsFeatureGeneral() {
         description={page.description}
         title={page.name}
       >
-        <div className="grid gap-4 sm:grid-cols-3">
+        <div className="grid gap-4 sm:grid-cols-4">
           <SettingsFeatureGeneralLanguage />
           <SettingsFeatureGeneralTheme />
           <SettingsFeatureGeneralExplorer />
+          <SettingsFeatureGeneralUiMode />
         </div>
         <SettingsFeatureGeneralWallpaper />
         <SettingsFeatureGeneralSendCap />

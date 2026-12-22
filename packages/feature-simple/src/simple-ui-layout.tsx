@@ -3,6 +3,7 @@ import { UiIcon } from '@workspace/ui/components/ui-icon'
 import type { UiIconName } from '@workspace/ui/components/ui-icon-map'
 import { cn } from '@workspace/ui/lib/utils'
 import { NavLink, Outlet } from 'react-router'
+import { SimpleUiBetaBanner } from './simple-ui-beta-banner.tsx'
 
 // Beginner shell: content centered in a narrow column, thumb-friendly bottom
 // navigation. No sidebar, no command menu, no network pickers — the whole
@@ -20,6 +21,10 @@ export function SimpleUiLayout() {
   ]
   return (
     <div className="flex min-h-dvh flex-col bg-background">
+      {/* The beta warning stays visible in beginner mode too — it carries the
+          no-deposit safety message. It lives INSIDE the min-h-dvh column so
+          heights sum to exactly the viewport: no phantom scrollbar. */}
+      <SimpleUiBetaBanner />
       <main className="mx-auto w-full max-w-lg flex-1 px-4 pt-6 pb-28">
         <Outlet />
       </main>
