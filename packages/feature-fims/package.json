@@ -39,7 +39,8 @@
     "./*": "./src/*.tsx",
     "./fims-api": "./src/fims-api.ts",
     "./fims-constants": "./src/fims-constants.ts",
-    "./fims-fee-config": "./src/fims-fee-config.ts"
+    "./fims-fee-config": "./src/fims-fee-config.ts",
+    "./fims-positions": "./src/fims-positions.ts"
   },
   "license": "MIT",
   "name": "@workspace/feature-fims",

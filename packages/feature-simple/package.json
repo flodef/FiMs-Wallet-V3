@@ -2,6 +2,7 @@
   "dependencies": {
     "@solana/kit": "catalog:",
     "@tanstack/react-query": "catalog:",
+    "@types/spark-md5": "3.0.5",
     "@workspace/core": "workspace:*",
     "@workspace/db": "workspace:*",
     "@workspace/db-react": "workspace:*",
@@ -9,7 +10,8 @@
     "@workspace/i18n": "workspace:*",
     "@workspace/solana-client-react": "workspace:*",
     "@workspace/ui": "workspace:*",
-    "react-router": "catalog:"
+    "react-router": "catalog:",
+    "spark-md5": "3.0.2"
   },
   "devDependencies": {
     "@types/bun": "catalog:",

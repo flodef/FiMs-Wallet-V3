@@ -1,13 +1,23 @@
 {
   "accountAssets": "Mis activos",
   "accountEmpty": "Nada que mostrar: esta wallet aún no está vinculada a un miembro.",
+  "accountGains": "Ganancias",
   "accountHello": "Hola",
+  "accountInvested": "Invertido:",
+  "accountLoss": "Pérdidas",
   "accountNoAssets": "Aún no hay activos",
+  "accountRisk": "Riesgo",
   "accountTotal": "Valor total",
+  "accountVolatility": "Volatilidad",
   "comingSoon": "Próximamente: esta sección llegará en los próximos días.",
   "navAccount": "Cuenta",
   "navFims": "FiMs",
   "navInvest": "Invertir",
   "navProfile": "Perfil",
-  "navTransactions": "Transacciones"
+  "navTransactions": "Transacciones",
+  "riskHigh": "Alto",
+  "riskLow": "Bajo",
+  "riskMedium": "Medio",
+  "riskVeryHigh": "Muy alto",
+  "riskVeryLow": "Muy bajo"
 }
