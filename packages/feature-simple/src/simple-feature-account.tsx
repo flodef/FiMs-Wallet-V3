@@ -146,6 +146,9 @@ export function SimpleFeatureAccount() {
   const volatility = useMemo(() => {
     const totalValue = positions.reduce((sum, p) => sum + (p.currentValue ?? 0), 0)
     if (!totalValue) return null
+    // Degraded mode serves no token volatility: a weighted 0 would masquerade
+    // as "very low risk" — unknown must stay unknown.
+    if (positions.every((p) => tokenBySymbol.get(p.symbol)?.volatility == null)) return null
     return positions.reduce(
       (sum, p) => sum + ((tokenBySymbol.get(p.symbol)?.volatility ?? 0) * (p.currentValue ?? 0)) / totalValue,
       0,
