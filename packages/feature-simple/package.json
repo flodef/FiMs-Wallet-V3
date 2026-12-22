@@ -1,0 +1,37 @@
+{
+  "dependencies": {
+    "@solana/kit": "catalog:",
+    "@tanstack/react-query": "catalog:",
+    "@workspace/core": "workspace:*",
+    "@workspace/db": "workspace:*",
+    "@workspace/db-react": "workspace:*",
+    "@workspace/feature-fims": "workspace:*",
+    "@workspace/i18n": "workspace:*",
+    "@workspace/solana-client-react": "workspace:*",
+    "@workspace/ui": "workspace:*",
+    "react-router": "catalog:"
+  },
+  "devDependencies": {
+    "@types/bun": "catalog:",
+    "@types/react": "catalog:",
+    "@types/react-dom": "catalog:",
+    "@workspace/config-typescript": "workspace:*",
+    "@workspace/config-vitest": "workspace:*",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  },
+  "exports": {
+    "./*": "./src/*.tsx"
+  },
+  "license": "MIT",
+  "name": "@workspace/feature-simple",
+  "peerDependencies": {
+    "react": "catalog:",
+    "react-dom": "catalog:"
+  },
+  "private": true,
+  "scripts": {
+    "check-types": "tsc --noEmit",
+    "test": "vitest run"
+  }
+}

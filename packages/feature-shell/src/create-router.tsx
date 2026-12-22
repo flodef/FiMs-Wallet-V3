@@ -4,6 +4,7 @@ import { optionsNetwork } from '@workspace/db-react/options-network'
 import { optionsSetting } from '@workspace/db-react/options-setting'
 import { optionsWallet } from '@workspace/db-react/options-wallet'
 import { queryClient } from '@workspace/db-react/query-client'
+import { useSetting } from '@workspace/db-react/use-setting'
 import { getEntrypoint } from '@workspace/env/get-entrypoint'
 import { FimsChainEvents } from '@workspace/feature-fims/data-access/use-chain-events'
 import {
@@ -32,7 +33,16 @@ const FimsModals = lazy(() => import('@workspace/feature-fims/fims-modals'))
 const ToolsRoutes = lazy(() => import('@workspace/feature-tools/tools-routes'))
 const SettingsFeatureReset = lazy(() => import('@workspace/feature-settings/settings-feature-reset'))
 const SettingsRoutes = lazy(() => import('@workspace/feature-settings/settings-routes'))
+const SimpleRoutes = lazy(() => import('@workspace/feature-simple/simple-routes'))
 const RequestRoutes = lazy(() => import('@workspace/feature-request/request-routes'))
+
+function IndexRedirect() {
+  const [uiMode] = useSetting('uiMode')
+  // Rollout safety: only explicit simple-mode users land on the beginner shell
+  // for now. Once the mode is feature-complete the default flips — unset users
+  // will resolve to /simple and expert becomes the opt-in.
+  return <Navigate replace to={uiMode === 'simple' ? '/simple' : '/portfolio'} />
+}
 
 function getRoutes() {
   switch (getEntrypoint()) {
@@ -79,7 +89,7 @@ export function createRouter(ctx: AppContext) {
 
 function getAppRoutes(): RouteObject[] {
   return [
-    { element: <Navigate replace to="/portfolio" />, index: true },
+    { element: <IndexRedirect />, index: true },
     {
       children: [
         // Dev tooling (raw IndexedDB writes, vault inspection) can corrupt the
@@ -89,6 +99,7 @@ function getAppRoutes(): RouteObject[] {
         { element: <FimsRoutes />, path: 'fims/*' },
         { element: <PortfolioRoutes />, path: 'portfolio/*' },
         { element: <SettingsRoutes />, path: 'settings/*' },
+        { element: <SimpleRoutes />, path: 'simple/*' },
         {
           element: (
             <AdminOnlyRoute>

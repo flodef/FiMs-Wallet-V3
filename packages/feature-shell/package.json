@@ -16,6 +16,7 @@
     "@workspace/feature-portfolio": "workspace:*",
     "@workspace/feature-request": "workspace:*",
     "@workspace/feature-settings": "workspace:*",
+    "@workspace/feature-simple": "workspace:*",
     "@workspace/feature-tools": "workspace:*",
     "@workspace/flags": "workspace:*",
     "@workspace/i18n": "workspace:*",

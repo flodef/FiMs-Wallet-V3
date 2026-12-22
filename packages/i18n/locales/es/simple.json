@@ -1,0 +1,13 @@
+{
+  "accountAssets": "Mis activos",
+  "accountEmpty": "Nada que mostrar: esta wallet aún no está vinculada a un miembro.",
+  "accountHello": "Hola",
+  "accountNoAssets": "Aún no hay activos",
+  "accountTotal": "Valor total",
+  "comingSoon": "Próximamente: esta sección llegará en los próximos días.",
+  "navAccount": "Cuenta",
+  "navFims": "FiMs",
+  "navInvest": "Invertir",
+  "navProfile": "Perfil",
+  "navTransactions": "Transacciones"
+}

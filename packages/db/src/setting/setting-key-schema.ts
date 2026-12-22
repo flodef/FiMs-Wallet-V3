@@ -12,6 +12,7 @@ export const settingKeySchema = z.enum([
   'sendCapEur',
   'theme',
   'themeWallpaper',
+  'uiMode',
   'vaultKey',
   'vaultPasskey',
   'vaultTotp',

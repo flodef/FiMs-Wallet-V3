@@ -1190,6 +1190,19 @@ export default interface Resources {
     walletEdit: 'Edit wallet'
     walletSettings: 'Wallet settings'
   }
+  simple: {
+    accountAssets: 'My assets'
+    accountEmpty: 'Nothing to display — this wallet is not linked to a member yet.'
+    accountHello: 'Hello'
+    accountNoAssets: 'No assets yet'
+    accountTotal: 'Total value'
+    comingSoon: 'Coming soon — this section lands in the next few days.'
+    navAccount: 'Account'
+    navFims: 'FiMs'
+    navInvest: 'Invest'
+    navProfile: 'Profile'
+    navTransactions: 'Transactions'
+  }
   translation: {
     languageEnglish: 'English'
     languageFrench: 'French'
