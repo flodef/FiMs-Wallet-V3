@@ -233,7 +233,7 @@ export function FimsUiPortfolioExtras({
 
 // Semicircle gauge mapping portfolio-weighted volatility (0–1) onto the v1
 // five-band risk scale.
-function FimsUiRiskGauge({ hidden, volatility }: { hidden: boolean; volatility: number }) {
+export function FimsUiRiskGauge({ hidden, volatility }: { hidden: boolean; volatility: number }) {
   const { t } = useTranslation('fims')
   const bands = [
     { color: '#22c55e', label: t(($) => $.riskVeryLow), max: 0.2 },

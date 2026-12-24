@@ -97,7 +97,7 @@ export function FimsPortfolioLedgerProvider({ children }: { children: ReactNode 
   return <PortfolioLedgerContext.Provider value={FimsLedgerSource}>{children}</PortfolioLedgerContext.Provider>
 }
 
-const STABLE_MINTS = new Set<string>([MINT_EURC, MINT_PYUSD, MINT_USDC, MINT_USDS, MINT_USDT])
+export const STABLE_MINTS = new Set<string>([MINT_EURC, MINT_PYUSD, MINT_USDC, MINT_USDS, MINT_USDT])
 
 // Portfolio visuals injected at the top of the tokens tab. Allocation and
 // risk are computed from the whole on-chain wallet, while the member summary

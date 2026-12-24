@@ -12,7 +12,7 @@ import {
   users,
 } from '../../../db/schema.js'
 import { withDb } from '../../../db/service.js'
-import { sheetMembers, sheetTokens, withDegraded } from '../../../degraded.js'
+import { sheetMembers, sheetTokens, sheetUserHistoric, withDegraded } from '../../../degraded.js'
 import { memberCirculation, memberSummary } from '../../../member-stats.js'
 import {
   isAdminAddress,
@@ -210,16 +210,16 @@ export const handleTokens = ({
           .sort((a, b) => (a.symbol < b.symbol ? -1 : 1))
           .slice(offset, offset + limit)
           .map((t) => ({
-            address: null,
-            description: null,
-            duration: null,
-            inceptionPrice: null,
+            address: t.address,
+            description: t.description,
+            duration: t.duration,
+            inceptionPrice: t.inceptionPrice,
             inceptionRatio: t.inceptionYield,
             label: t.name,
             symbol: t.symbol,
             updatedAt: now,
             value: t.value,
-            volatility: null,
+            volatility: t.volatility,
             yearlyYield: t.yearlyYield,
           }))
       }),
@@ -243,22 +243,45 @@ export const handleUserHistoric = ({
   Effect.gen(function* () {
     const request = yield* HttpServerRequest.HttpServerRequest
     const signer = yield* optionalWalletRequest(request)
+    const signerAddress = Option.getOrNull(signer)
     const { limit, offset } = pageParams(urlParams)
-    const filters: SQL[] = []
-    if (urlParams.userId !== undefined) filters.push(eq(userHistoric.userId, urlParams.userId))
-    const privacy = visibilityFilter(signer)
-    if (privacy) filters.push(privacy)
-    const rows = yield* withDb((db) =>
-      db
-        .select({ point: userHistoric })
-        .from(userHistoric)
-        .innerJoin(users, eq(userHistoric.userId, users.id))
-        .where(filters.length ? and(...filters) : undefined)
-        .orderBy(asc(userHistoric.date), asc(userHistoric.userId))
-        .limit(limit)
-        .offset(offset),
+    return yield* withDegraded(
+      Effect.gen(function* () {
+        const filters: SQL[] = []
+        if (urlParams.userId !== undefined) filters.push(eq(userHistoric.userId, urlParams.userId))
+        const privacy = visibilityFilter(signer)
+        if (privacy) filters.push(privacy)
+        const rows = yield* withDb((db) =>
+          db
+            .select({ point: userHistoric })
+            .from(userHistoric)
+            .innerJoin(users, eq(userHistoric.userId, users.id))
+            .where(filters.length ? and(...filters) : undefined)
+            .orderBy(asc(userHistoric.date), asc(userHistoric.userId))
+            .limit(limit)
+            .offset(offset),
+        )
+        return rows.map((r) => r.point)
+      }),
+      () =>
+        Effect.promise(async () => {
+          // Sheet reconstruction: each member has a history tab named after
+          // their legacy id (A = date serial, C = invested, I = total).
+          // Without a userId the database path returns every visible row —
+          // an unbounded multi-member read the sheet layout cannot serve,
+          // so degraded mode answers empty instead. Visibility mirrors the
+          // summary fallback: public members for everyone, private ones only
+          // for themselves and admins.
+          if (urlParams.userId === undefined) return []
+          const members = await sheetMembers().catch(() => [])
+          const member = members.find((m) => m.id === urlParams.userId)
+          if (!member) return []
+          const admin = signerAddress !== null && isAdminAddress(signerAddress)
+          if (!admin && !member.isPublic && member.address !== signerAddress) return []
+          const points = await sheetUserHistoric(urlParams.userId)
+          return points.slice(offset, offset + limit)
+        }),
     )
-    return rows.map((r) => r.point)
   })
 
 // Live member summary: recomputed from the ledger on every call (the sheet
@@ -283,12 +306,15 @@ export const handleMemberSummary = ({ urlParams }: { urlParams: { userId: number
       }),
       () =>
         Effect.promise(async () => {
-          // Sheet reconstruction: positions and total come from the Portfolio
-          // tab (the v1 source), prices from the Tokens tab. Ledger-only
-          // fields — invested, profit, donations, rates — report null rather
-          // than a plausible-looking lie. Visibility rules mirror the
-          // database path: public members for everyone, private ones only
-          // for themselves and admins.
+          // Sheet reconstruction: positions, total, invested, profit and
+          // yearly yield come from the Portfolio tab (the v1 source), prices
+          // from the Tokens tab. The profit RATIO is recomputed as
+          // profit/invested (the sheet's own ratio column counts differently
+          // and is deliberately ignored — v1 displays 85.71/715 = 11.99%).
+          // Ledger-only fields — donations and deposit aggregates — still
+          // report null rather than a plausible-looking lie. Visibility
+          // rules mirror the database path: public members for everyone,
+          // private ones only for themselves and admins.
           const [members, sheetPrices] = await Promise.all([sheetMembers(), sheetTokens()])
           const member = members.find((m) => m.id === urlParams.userId)
           if (!member) return null
@@ -304,16 +330,18 @@ export const handleMemberSummary = ({ urlParams }: { urlParams: { userId: number
             positionOf('FiMs', member.fims),
             positionOf('FLiP', member.flip),
           ].filter((p) => p.units !== 0)
+          const profit = member.profitValue
           return {
             donated: null,
             durationDays: null,
             grossDeposits: null,
-            invested: null,
+            invested: member.invested,
             positions,
-            profit: null,
-            profitRatio: null,
+            profit,
+            profitRatio:
+              member.invested !== null && member.invested > 0 && profit !== null ? profit / member.invested : null,
             total: member.total,
-            yearlyRate: null,
+            yearlyRate: member.yearlyYield,
           }
         }),
     )

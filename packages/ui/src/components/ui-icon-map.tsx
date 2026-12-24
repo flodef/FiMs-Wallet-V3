@@ -11,6 +11,7 @@ import {
   LucideCamera,
   LucideCheck,
   LucideCheckCircle,
+  LucideChevronDown,
   LucideChevronRight,
   LucideChevronsUpDown,
   LucideCircleX,
@@ -20,6 +21,7 @@ import {
   LucideExternalLink,
   LucideEye,
   LucideEyeOff,
+  LucideGauge,
   LucideGlobe,
   LucideHammer,
   LucideHandCoins,
@@ -69,6 +71,7 @@ export type UiIconName =
   | 'camera'
   | 'check'
   | 'checkCircle'
+  | 'chevronDown'
   | 'chevronRight'
   | 'chevronsUpDown'
   | 'circleX'
@@ -80,6 +83,7 @@ export type UiIconName =
   | 'derive'
   | 'edit'
   | 'explorer'
+  | 'gauge'
   | 'externalLink'
   | 'eyeOff'
   | 'hammer'
@@ -123,6 +127,7 @@ const uiIconMap = new Map<UiIconName, UiIconLucide>()
   .set('camera', LucideCamera)
   .set('check', LucideCheck)
   .set('checkCircle', LucideCheckCircle)
+  .set('chevronDown', LucideChevronDown)
   .set('chevronRight', LucideChevronRight)
   .set('chevronsUpDown', LucideChevronsUpDown)
   .set('circleX', LucideCircleX)
@@ -134,6 +139,7 @@ const uiIconMap = new Map<UiIconName, UiIconLucide>()
   .set('derive', LucideLetterText)
   .set('edit', LucidePencil)
   .set('explorer', LucideGlobe)
+  .set('gauge', LucideGauge)
   .set('externalLink', LucideExternalLink)
   .set('eyeOff', LucideEyeOff)
   .set('hammer', LucideHammer)

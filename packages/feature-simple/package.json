@@ -7,11 +7,13 @@
     "@workspace/db": "workspace:*",
     "@workspace/db-react": "workspace:*",
     "@workspace/feature-fims": "workspace:*",
+    "@workspace/feature-portfolio": "workspace:*",
     "@workspace/i18n": "workspace:*",
     "@workspace/solana-client": "workspace:*",
     "@workspace/solana-client-react": "workspace:*",
     "@workspace/ui": "workspace:*",
     "react-router": "catalog:",
+    "recharts": "catalog:",
     "spark-md5": "3.0.2"
   },
   "devDependencies": {

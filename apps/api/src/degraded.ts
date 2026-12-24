@@ -1,4 +1,4 @@
-// cspell:ignore degr réunion
+// cspell:ignore degr réunion Cumulvalue
 /* Rescue mode for database outages (e.g. Neon monthly quota exhausted).
  *
  * When the primary Postgres becomes unreachable, read endpoints fall back to
@@ -99,19 +99,28 @@ export interface SheetMember {
   fims: number
   fsol: number
   id: number
+  invested: number | null
   isPublic: boolean
   name: string
+  profitValue: number | null
   total: number
+  yearlyYield: number | null
 }
 
 /** Portfolio tab: legacy id, name, wallet address, visibility, positions,
  * total — the same source the v1 app was built on. Rows without a base58-ish
  * address (legacy pseudo-only members) still appear, they just cannot sign in. */
+/** Sheet cell -> number, keeping 0 as a real value; blank and NaN -> null. */
+const numberOrNull = (cell: string | undefined): number | null => {
+  const value = Number(cell ?? '')
+  return (cell ?? '') === '' || Number.isNaN(value) ? null : value
+}
+
 export async function sheetMembers(): Promise<SheetMember[]> {
-  const rows = await fetchSheetTab('Portfolio', 'A1:H100')
+  const rows = await fetchSheetTab('Portfolio', 'A1:L100')
   const members: SheetMember[] = []
   for (const row of rows.slice(1)) {
-    const [id, name, address, isPublic, fsol, fims, flip, total] = row
+    const [id, name, address, isPublic, fsol, fims, flip, total, invested, profitValue, , yearlyYield] = row
     if (!id || !name || Number.isNaN(Number(id))) continue
     members.push({
       address: address ?? '',
@@ -119,12 +128,51 @@ export async function sheetMembers(): Promise<SheetMember[]> {
       flip: Number(flip) || 0,
       fsol: Number(fsol) || 0,
       id: Number(id),
+      invested: numberOrNull(invested),
       isPublic: (isPublic ?? '').toLowerCase() === 'true',
       name,
+      profitValue: numberOrNull(profitValue),
       total: Number(total) || 0,
+      yearlyYield: numberOrNull(yearlyYield),
     })
   }
   return members
+}
+
+// Per-member history tab, named after the legacy member id ('3', '7', …):
+// A = date as a Google Sheets serial number, C = Cumulvalue (invested),
+// I = Total. Rows come newest-first in the sheet; the API contract is
+// ascending, same as the user_historic table ordering.
+export interface SheetUserHistoricPoint {
+  date: Date
+  invested: number
+  total: number | null
+  userId: number
+}
+
+const SHEET_SERIAL_EPOCH_MS = Date.UTC(1899, 11, 30)
+
+export async function sheetUserHistoric(userId: number): Promise<SheetUserHistoricPoint[]> {
+  try {
+    const rows = await fetchSheetTab(String(userId), 'A1:I2000')
+    const points: SheetUserHistoricPoint[] = []
+    for (const row of rows) {
+      const [serial, , invested, , , , , , total] = row
+      const serialNumber = Number(serial ?? '')
+      if ((serial ?? '') === '' || Number.isNaN(serialNumber) || serialNumber <= 0) continue
+      const investedNumber = Number(invested ?? '')
+      const totalNumber = Number(total ?? '')
+      points.push({
+        date: new Date(SHEET_SERIAL_EPOCH_MS + serialNumber * 86_400_000),
+        invested: Number.isNaN(investedNumber) ? 0 : investedNumber,
+        total: (total ?? '') === '' || Number.isNaN(totalNumber) ? null : totalNumber,
+        userId,
+      })
+    }
+    return points.sort((a, b) => a.date.getTime() - b.date.getTime())
+  } catch {
+    return []
+  }
 }
 
 export async function sheetMemberAddresses(): Promise<Set<string>> {
@@ -132,26 +180,51 @@ export async function sheetMemberAddresses(): Promise<Set<string>> {
   return new Set(members.map((m) => m.address).filter((a) => a.length >= 32))
 }
 
+/** Tokens tab: A Token, B Name, C MintAddress, D Value, E Yearly Yield,
+ * F Inception Yield, G Inception Price, H Duration, I Volatility,
+ * J Description. Every numeric column keeps 0 as a real value — FiMs
+ * volatility IS 0, which is not the same as unknown. */
 export interface SheetToken {
+  address: string | null
+  description: string | null
+  duration: number | null
+  inceptionPrice: number | null
   inceptionYield: number | null
   name: string
   symbol: string
   value: number | null
+  volatility: number | null
   yearlyYield: number | null
 }
 
 export async function sheetTokens(): Promise<SheetToken[]> {
-  const rows = await fetchSheetTab('Tokens', 'A1:F40')
+  const rows = await fetchSheetTab('Tokens', 'A1:J40')
   const tokens: SheetToken[] = []
   for (const row of rows.slice(1)) {
-    const [symbol, name, , value, yearlyYield, inceptionYield] = row
+    const [
+      symbol,
+      name,
+      address,
+      value,
+      yearlyYield,
+      inceptionYield,
+      inceptionPrice,
+      duration,
+      volatility,
+      description,
+    ] = row
     if (!symbol) continue
     tokens.push({
-      inceptionYield: inceptionYield ? Number(inceptionYield) : null,
+      address: (address ?? '') === '' ? null : (address ?? null),
+      description: (description ?? '') === '' ? null : (description ?? null),
+      duration: numberOrNull(duration),
+      inceptionPrice: numberOrNull(inceptionPrice),
+      inceptionYield: numberOrNull(inceptionYield),
       name: name ?? symbol,
       symbol,
-      value: value ? Number(value) : null,
-      yearlyYield: yearlyYield ? Number(yearlyYield) : null,
+      value: numberOrNull(value),
+      volatility: numberOrNull(volatility),
+      yearlyYield: numberOrNull(yearlyYield),
     })
   }
   return tokens

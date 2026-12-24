@@ -1,5 +1,13 @@
+// cspell:ignore Cumulvalue Paclone
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { isInfraDbError, issueStatelessSession, verifyStatelessSession } from './degraded.js'
+import {
+  isInfraDbError,
+  issueStatelessSession,
+  sheetMembers,
+  sheetTokens,
+  sheetUserHistoric,
+  verifyStatelessSession,
+} from './degraded.js'
 
 describe('isInfraDbError', () => {
   describe('expected behavior', () => {
@@ -121,6 +129,271 @@ describe('stateless degraded sessions', () => {
 
       // ASSERT
       expect(result).toBeNull()
+    })
+  })
+})
+
+const sheetResponse = (values: unknown[][]) =>
+  new Response(JSON.stringify({ values }), { headers: { 'content-type': 'application/json' }, status: 200 })
+
+describe('sheetMembers parsing', () => {
+  beforeEach(() => {
+    process.env['GOOGLE_SPREADSHEET_ID'] = 'test-sheet'
+    process.env['GOOGLE_API_KEY'] = 'test-key'
+  })
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    vi.useRealTimers()
+  })
+
+  describe('expected behavior', () => {
+    it('should parse invested profit and yearly yield from the extra columns', async () => {
+      // ARRANGE
+      expect.assertions(4)
+      vi.useFakeTimers()
+      vi.setSystemTime(new Date('2026-01-01T00:00:00Z'))
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async () =>
+          sheetResponse([
+            [
+              'Id',
+              'Name',
+              'Address',
+              'Public',
+              'FSOL',
+              'FiMs',
+              'FLiP',
+              'Total',
+              'Invested',
+              'Profit',
+              'Ratio',
+              'Yield',
+            ],
+            [
+              '3',
+              'Paclone',
+              '7mcmWmVbCpFcVCL5Ef5T7oQsLSbmDV5sCVsGcT1p2RiF',
+              'true',
+              '1',
+              '2',
+              '3',
+              '800.71',
+              '715',
+              '85.71',
+              '0.12',
+              '0.0198',
+            ],
+          ]),
+        ),
+      )
+
+      // ACT
+      const result = await sheetMembers()
+
+      // ASSERT
+      expect(result[0]?.invested).toBe(715)
+      expect(result[0]?.profitValue).toBe(85.71)
+      expect(result[0]?.yearlyYield).toBe(0.0198)
+      expect(result[0]?.total).toBe(800.71)
+    })
+  })
+
+  describe('unexpected behavior', () => {
+    beforeEach(() => {
+      vi.spyOn(console, 'log').mockImplementation(() => {})
+    })
+
+    it('should report null for blank or non-numeric extra columns', async () => {
+      // ARRANGE
+      expect.assertions(3)
+      vi.useFakeTimers()
+      // The sheet fetch cache is keyed by tab+range with a 5-minute TTL —
+      // jump past it so this test cannot read the previous test's payload.
+      vi.setSystemTime(new Date('2026-01-01T01:00:00Z'))
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async () =>
+          sheetResponse([
+            ['Id', 'Name'],
+            ['4', 'Blank', 'addr', 'true', '0', '0', '0', '10', '', 'abc', '', ''],
+          ]),
+        ),
+      )
+
+      // ACT
+      const result = await sheetMembers()
+
+      // ASSERT
+      expect(result[0]?.invested).toBeNull()
+      expect(result[0]?.profitValue).toBeNull()
+      expect(result[0]?.yearlyYield).toBeNull()
+    })
+  })
+})
+
+describe('sheetUserHistoric', () => {
+  beforeEach(() => {
+    process.env['GOOGLE_SPREADSHEET_ID'] = 'test-sheet'
+    process.env['GOOGLE_API_KEY'] = 'test-key'
+  })
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  describe('expected behavior', () => {
+    it('should convert serial dates and sort points ascending', async () => {
+      // ARRANGE
+      expect.assertions(5)
+      // Google serial 45658 = 2025-01-01, 45657 = 2024-12-31; rows newest-first.
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async () =>
+          sheetResponse([
+            ['45658', '', '700', '', '', '', '', '', '800'],
+            ['45657', '', '650', '', '', '', '', '', '640'],
+          ]),
+        ),
+      )
+
+      // ACT
+      const result = await sheetUserHistoric(3)
+
+      // ASSERT
+      expect(result).toHaveLength(2)
+      expect(result[0]?.date.toISOString()).toBe('2024-12-31T00:00:00.000Z')
+      expect(result[1]?.date.toISOString()).toBe('2025-01-01T00:00:00.000Z')
+      expect(result[0]?.invested).toBe(650)
+      expect(result[1]?.total).toBe(800)
+    })
+  })
+
+  describe('unexpected behavior', () => {
+    beforeEach(() => {
+      vi.spyOn(console, 'log').mockImplementation(() => {})
+    })
+
+    afterEach(() => {
+      vi.restoreAllMocks()
+    })
+
+    it('should return an empty array when the tab fetch fails', async () => {
+      // ARRANGE
+      expect.assertions(1)
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async () => new Response('nope', { status: 404 })),
+      )
+
+      // ACT
+      const result = await sheetUserHistoric(99)
+
+      // ASSERT
+      expect(result).toEqual([])
+    })
+
+    it('should skip rows without a valid serial date', async () => {
+      // ARRANGE
+      expect.assertions(1)
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async () =>
+          sheetResponse([
+            ['Date', '', 'Cumulvalue'],
+            ['45658', '', '700', '', '', '', '', '', '800'],
+          ]),
+        ),
+      )
+
+      // ACT
+      const result = await sheetUserHistoric(7)
+
+      // ASSERT
+      expect(result).toHaveLength(1)
+    })
+  })
+})
+
+describe('sheetTokens parsing', () => {
+  beforeEach(() => {
+    process.env['GOOGLE_SPREADSHEET_ID'] = 'test-sheet'
+    process.env['GOOGLE_API_KEY'] = 'test-key'
+  })
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    vi.useRealTimers()
+  })
+
+  describe('expected behavior', () => {
+    it('should parse address price volatility and metadata columns keeping zero values', async () => {
+      // ARRANGE
+      expect.assertions(7)
+      vi.useFakeTimers()
+      vi.setSystemTime(new Date('2026-02-01T00:00:00Z'))
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async () =>
+          sheetResponse([
+            ['Token', 'Name', 'Mint', 'Value', 'Yearly', 'Inception', 'Price', 'Duration', 'Volatility', 'Description'],
+            [
+              'FiMs',
+              'FiMs Token',
+              'D84wZMJRoievKkRaquXXrYSMuU5mA46RznCSrJ9HSK1u',
+              '1.2',
+              '0.0198',
+              '0.5',
+              '0.8',
+              '365',
+              '0',
+              'The fund token',
+            ],
+          ]),
+        ),
+      )
+
+      // ACT
+      const result = await sheetTokens()
+
+      // ASSERT
+      expect(result[0]?.address).toBe('D84wZMJRoievKkRaquXXrYSMuU5mA46RznCSrJ9HSK1u')
+      expect(result[0]?.value).toBe(1.2)
+      expect(result[0]?.volatility).toBe(0)
+      expect(result[0]?.inceptionPrice).toBe(0.8)
+      expect(result[0]?.duration).toBe(365)
+      expect(result[0]?.description).toBe('The fund token')
+      expect(result[0]?.yearlyYield).toBe(0.0198)
+    })
+  })
+
+  describe('unexpected behavior', () => {
+    beforeEach(() => {
+      vi.spyOn(console, 'log').mockImplementation(() => {})
+    })
+
+    it('should report null for blank or non-numeric optional columns', async () => {
+      // ARRANGE
+      expect.assertions(5)
+      vi.useFakeTimers()
+      // The sheet fetch cache is keyed by tab+range with a 5-minute TTL —
+      // jump past it so this test cannot read the previous test's payload.
+      vi.setSystemTime(new Date('2026-02-01T01:00:00Z'))
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async () => sheetResponse([['Token'], ['SOL', 'Solana', '', 'abc', '', '', '', '', '', '']])),
+      )
+
+      // ACT
+      const result = await sheetTokens()
+
+      // ASSERT
+      expect(result[0]?.address).toBeNull()
+      expect(result[0]?.value).toBeNull()
+      expect(result[0]?.volatility).toBeNull()
+      expect(result[0]?.inceptionPrice).toBeNull()
+      expect(result[0]?.description).toBeNull()
     })
   })
 })

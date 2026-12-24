@@ -2,22 +2,52 @@ import { useGetTokenMetadataJupiter } from '@workspace/solana-client-react/use-g
 import { cn } from '@workspace/ui/lib/utils'
 import { useMemo, useState } from 'react'
 
-// Token logo resolved from Jupiter metadata by mint — same source v1 used.
-// Falls back to a neutral tile with the first letter when the mint has no
-// metadata (or no mint at all, e.g. fiat ledger entries).
-export function SimpleUiTokenIcon({ mint, symbol }: { mint?: null | string; symbol: string }) {
+// v1 rule: the FiMs fund tokens carry their logos in the project's own repo —
+// files exist for FiMs, FLiP, FSOL and Euro. That URL wins over Jupiter
+// metadata (which does not know these mints anyway); anything else falls back
+// to the metadata icon, then to a neutral tile with the first letter.
+const FUND_LOGO_SYMBOLS = new Set(['FiMs', 'FLiP', 'FSOL', 'Euro'])
+const fundLogoUrl = (symbol: string) => `https://raw.githubusercontent.com/flodef/FiMs-Token/main/${symbol}.png`
+
+export function SimpleUiTokenIcon({
+  icon,
+  mint,
+  symbol,
+}: {
+  icon?: null | string
+  mint?: null | string
+  symbol: string
+}) {
   const mints = useMemo(() => (mint ? [mint] : []), [mint])
   const metadata = useGetTokenMetadataJupiter(mints)
-  const icon = metadata.data?.[0]?.icon
-  const [broken, setBroken] = useState(false)
+  const candidates = useMemo(
+    () =>
+      [
+        FUND_LOGO_SYMBOLS.has(symbol) ? fundLogoUrl(symbol) : null,
+        icon ?? null,
+        metadata.data?.[0]?.icon ?? null,
+      ].filter((url): url is string => typeof url === 'string' && url.length > 0),
+    [symbol, icon, metadata.data],
+  )
+  const [failedCount, setFailedCount] = useState(0)
+  // A broken-URL count is tied to one symbol/mint set — reset it during
+  // render when the identity changes rather than in an effect.
+  const identity = `${symbol}|${mint ?? ''}|${icon ?? ''}`
+  const [lastIdentity, setLastIdentity] = useState(identity)
+  if (lastIdentity !== identity) {
+    setLastIdentity(identity)
+    setFailedCount(0)
+  }
 
-  if (icon && !broken) {
+  const src = candidates[failedCount]
+  if (src) {
     return (
       <img
         alt=""
         className="h-11 w-11 shrink-0 rounded-full bg-muted object-cover"
-        onError={() => setBroken(true)}
-        src={icon}
+        key={src}
+        onError={() => setFailedCount((count) => count + 1)}
+        src={src}
       />
     )
   }
