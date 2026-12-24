@@ -1,6 +1,13 @@
 import { useSetting } from '@workspace/db-react/use-setting'
 import { useMemo } from 'react'
-import { DEFAULT_RATES, type FimsCurrency, type FimsCurrencyRates, formatCurrency } from '../fims-format.ts'
+import {
+  DEFAULT_RATES,
+  type FimsCurrency,
+  type FimsCurrencyRates,
+  formatCurrency,
+  formatPreciseCurrency,
+  formatShortCurrency,
+} from '../fims-format.ts'
 import { useFimsTokens } from './use-fims.tsx'
 
 // Token `value` is the EUR price of 1 unit → 1 EUR = 1/value units.
@@ -18,6 +25,11 @@ export function useFimsCurrency() {
   }, [tokens.data])
 
   const format = useMemo(() => (value: number) => formatCurrency(value, currency, rates), [currency, rates])
+  const formatPrecise = useMemo(
+    () => (value: number) => formatPreciseCurrency(value, currency, rates),
+    [currency, rates],
+  )
+  const formatShort = useMemo(() => (value: number) => formatShortCurrency(value, currency, rates), [currency, rates])
 
-  return { currency, format, rates, setCurrency: setStored }
+  return { currency, format, formatPrecise, formatShort, rates, setCurrency: setStored }
 }

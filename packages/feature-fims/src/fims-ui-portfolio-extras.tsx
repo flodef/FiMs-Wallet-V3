@@ -1,5 +1,4 @@
 import { useTranslation } from '@workspace/i18n'
-import { formatNumber } from '@workspace/i18n/format'
 import { Button } from '@workspace/ui/components/button'
 import { UiIcon } from '@workspace/ui/components/ui-icon'
 import { cn } from '@workspace/ui/lib/utils'
@@ -16,6 +15,7 @@ import {
   resolveFimsDisplayedVolatility,
   weightedFimsPortfolioVolatility,
 } from './fims-portfolio-visuals.ts'
+import { FimsUiGauge } from './fims-ui-gauge.tsx'
 import { FimsUiHistoricChart } from './fims-ui-historic-chart.tsx'
 
 const DONUT_COLORS = ['#6366f1', '#22c55e', '#f59e0b', '#ef4444', '#8b5cf6', '#06b6d4', '#ec4899']
@@ -37,11 +37,12 @@ export function FimsUiPortfolioExtras({
   tokens: FimsToken[]
 }) {
   const { t } = useTranslation('fims')
-  const { format } = useFimsCurrency()
+  const { format, formatShort } = useFimsCurrency()
   const [hidden, setHidden] = useState(false)
   const [selectedMint, setSelectedMint] = useState<null | string>(null)
   const [mobileView, setMobileView] = useState<'allocation' | 'risk'>('allocation')
   const money = (value: number) => (hidden ? '•••' : format(value))
+  const moneyShort = (value: number) => (hidden ? '•••' : formatShort(value))
 
   const allocation = useMemo(
     () =>
@@ -71,7 +72,7 @@ export function FimsUiPortfolioExtras({
   const allocationPanel = allocation.slices.length ? (
     <div className="space-y-2">
       <div className="text-center text-muted-foreground text-xs">{t(($) => $.allocationTitle)}</div>
-      <div className="h-40 w-full">
+      <div className="h-40 w-full [&_.recharts-sector:focus]:outline-none [&_.recharts-sector]:outline-none [&_.recharts-surface]:outline-none [&_.recharts-wrapper]:outline-none">
         <ResponsiveContainer height="100%" width="100%">
           <PieChart>
             <Pie
@@ -92,7 +93,16 @@ export function FimsUiPortfolioExtras({
                 />
               ))}
             </Pie>
-            <Tooltip formatter={(value) => (typeof value === 'number' ? money(value) : value)} />
+            <Tooltip
+              contentStyle={{
+                background: 'var(--popover)',
+                border: '1px solid var(--border)',
+                borderRadius: 'var(--radius)',
+                color: 'var(--popover-foreground)',
+              }}
+              formatter={(value) => (typeof value === 'number' ? money(value) : value)}
+              labelStyle={{ color: 'var(--popover-foreground)' }}
+            />
           </PieChart>
         </ResponsiveContainer>
       </div>
@@ -121,8 +131,7 @@ export function FimsUiPortfolioExtras({
     </div>
   ) : null
 
-  const riskPanel =
-    displayedVolatility !== null ? <FimsUiRiskGauge hidden={hidden} volatility={displayedVolatility} /> : null
+  const riskPanel = displayedVolatility !== null ? <FimsUiGauge value={displayedVolatility} /> : null
 
   return (
     <div className={cn('space-y-4', summary || sessionRecovery ? 'border-t pt-4' : '')}>
@@ -196,10 +205,26 @@ export function FimsUiPortfolioExtras({
           </div>
           <div className="grid gap-4 sm:grid-cols-2">
             {allocationPanel ? (
-              <div className={cn(mobileView === 'allocation' ? 'block' : 'hidden', 'sm:block')}>{allocationPanel}</div>
+              <div
+                className={cn(
+                  'col-start-1 row-start-1 sm:col-start-auto sm:row-start-auto',
+                  mobileView === 'allocation' ? 'visible' : 'invisible',
+                  'sm:visible',
+                )}
+              >
+                {allocationPanel}
+              </div>
             ) : null}
             {riskPanel ? (
-              <div className={cn(mobileView === 'risk' ? 'block' : 'hidden', 'sm:block')}>{riskPanel}</div>
+              <div
+                className={cn(
+                  'col-start-1 row-start-1 sm:col-start-auto sm:row-start-auto',
+                  mobileView === 'risk' ? 'visible' : 'invisible',
+                  'sm:visible',
+                )}
+              >
+                {riskPanel}
+              </div>
             ) : null}
           </div>
           {selected ? (
@@ -224,64 +249,9 @@ export function FimsUiPortfolioExtras({
       {summary && historic.length > 1 ? (
         <div className="space-y-1">
           <div className="text-center text-muted-foreground text-xs">{t(($) => $.perfTitle)}</div>
-          <FimsUiHistoricChart format={money} points={historic} />
+          <FimsUiHistoricChart format={money} formatTick={moneyShort} points={historic} />
         </div>
       ) : null}
-    </div>
-  )
-}
-
-// Semicircle gauge mapping portfolio-weighted volatility (0–1) onto the v1
-// five-band risk scale.
-export function FimsUiRiskGauge({ hidden, volatility }: { hidden: boolean; volatility: number }) {
-  const { t } = useTranslation('fims')
-  const bands = [
-    { color: '#22c55e', label: t(($) => $.riskVeryLow), max: 0.2 },
-    { color: '#84cc16', label: t(($) => $.riskLow), max: 0.4 },
-    { color: '#f59e0b', label: t(($) => $.riskMedium), max: 0.6 },
-    { color: '#f97316', label: t(($) => $.riskHigh), max: 0.8 },
-    { color: '#ef4444', label: t(($) => $.riskVeryHigh), max: 1 },
-  ]
-  const clamped = Math.min(1, Math.max(0, volatility))
-  const band = bands.find((item) => clamped <= item.max) ?? bands.at(-1)
-  const angle = -90 + clamped * 180
-  return (
-    <div className="space-y-1">
-      <div className="text-center text-muted-foreground text-xs">{t(($) => $.riskTitle)}</div>
-      <svg className="mx-auto" height="90" role="img" viewBox="0 0 200 105" width="180">
-        <title>{t(($) => $.riskTitle)}</title>
-        {bands.map((item, index) => {
-          const from = index === 0 ? 0 : (bands[index - 1]?.max ?? 0)
-          const a0 = Math.PI - from * Math.PI
-          const a1 = Math.PI - item.max * Math.PI
-          const x0 = 100 + 80 * Math.cos(a0)
-          const y0 = 100 - 80 * Math.sin(a0)
-          const x1 = 100 + 80 * Math.cos(a1)
-          const y1 = 100 - 80 * Math.sin(a1)
-          return (
-            <path
-              d={`M ${x0} ${y0} A 80 80 0 0 1 ${x1} ${y1}`}
-              fill="none"
-              key={item.label}
-              stroke={item.color}
-              strokeWidth="14"
-            />
-          )
-        })}
-        <line
-          stroke="var(--foreground)"
-          strokeWidth="3"
-          transform={`rotate(${angle} 100 100)`}
-          x1="100"
-          x2="100"
-          y1="100"
-          y2="32"
-        />
-        <circle cx="100" cy="100" fill="var(--foreground)" r="5" />
-      </svg>
-      <div className="text-center font-medium text-sm" style={{ color: band?.color }}>
-        {band?.label} {!hidden ? `(${formatNumber(volatility, { maximumFractionDigits: 2 })})` : ''}
-      </div>
     </div>
   )
 }

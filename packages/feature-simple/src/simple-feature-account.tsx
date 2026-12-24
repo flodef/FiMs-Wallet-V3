@@ -1,6 +1,7 @@
-import { useQueryClient } from '@tanstack/react-query'
+import { useIsFetching, useQueryClient } from '@tanstack/react-query'
 import type { Account } from '@workspace/db/account/account'
 import { useNetworkActive } from '@workspace/db-react/use-network-active'
+import { useSetting } from '@workspace/db-react/use-setting'
 import {
   useFimsEndpoint,
   useFimsMember,
@@ -12,50 +13,131 @@ import {
 } from '@workspace/feature-fims/data-access/use-fims'
 import { useFimsCurrency } from '@workspace/feature-fims/data-access/use-fims-currency'
 import { FIMS_KNOWN_MINTS } from '@workspace/feature-fims/fims-constants'
-import { formatPercent } from '@workspace/feature-fims/fims-format'
 import { STABLE_MINTS } from '@workspace/feature-fims/fims-portfolio-pricing-provider'
 import {
   type FimsPortfolioVisualAsset,
-  groupFimsPortfolioAllocation,
   weightedFimsPortfolioVolatility,
 } from '@workspace/feature-fims/fims-portfolio-visuals'
 import { computeFimsPositions } from '@workspace/feature-fims/fims-positions'
+import { FimsUiGauge } from '@workspace/feature-fims/fims-ui-gauge'
 import { FimsUiHistoricChart } from '@workspace/feature-fims/fims-ui-historic-chart'
-import { FimsUiRiskGauge } from '@workspace/feature-fims/fims-ui-portfolio-extras'
 import { useGetTokenBalancesState } from '@workspace/feature-portfolio/data-access/use-get-token-balances'
 import { useTranslation } from '@workspace/i18n'
 import { formatNumber } from '@workspace/i18n/format'
+import { NATIVE_MINT } from '@workspace/solana-client/constants'
 import { fimsStoredSessionToken } from '@workspace/solana-client/fims-session'
 import { Button } from '@workspace/ui/components/button'
 import { Skeleton } from '@workspace/ui/components/skeleton'
 import { UiIcon } from '@workspace/ui/components/ui-icon'
 import { cn } from '@workspace/ui/lib/utils'
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 // biome-ignore lint/suspicious/noDeprecatedImports: Cell is the current PieChart slice API in this recharts version
-import { Cell, Pie, PieChart, ResponsiveContainer, Tooltip } from 'recharts'
+import { Area, AreaChart, Cell, Pie, PieChart, ResponsiveContainer } from 'recharts'
 import { mergeSimplePositions, type SimpleAssetPosition } from './simple-merge-positions.ts'
 import { useSimpleAccount } from './simple-shell.tsx'
 import { SimpleUiAvatar } from './simple-ui-avatar.tsx'
 import { SimpleUiTokenIcon } from './simple-ui-token-icon.tsx'
 
-const DONUT_COLORS = ['#6366f1', '#22c55e', '#f59e0b', '#ef4444', '#8b5cf6', '#06b6d4', '#ec4899']
+// cspell:ignore sparkline
+
+// v1 chart palette order: blue, emerald, violet, amber, gray, cyan, pink,
+// lime, fuchsia — every asset its own slice, no "Other" grouping.
+const DONUT_COLORS = ['#3b82f6', '#10b981', '#8b5cf6', '#f59e0b', '#6b7280', '#06b6d4', '#ec4899', '#84cc16', '#d946ef']
+const SPARKLINE_COLOR = '#10b981'
+// Donut and gauge share one fixed box so toggling between them — or hitting
+// the unknown-risk state — never shifts the layout below.
+const VISUAL_SIZE = 160
 
 // v1 precision: the yearly-yield badge and the gains ratio carry two
-// decimals ("1.98%", "11.99%") where the allocation legend stays terse.
+// decimals ("1.98%", "11.99%").
 const formatPercent2 = (value: number) => formatNumber(value, { maximumFractionDigits: 2, style: 'percent' })
 
-function AssetRow({ hidden, position }: { hidden: boolean; position: SimpleAssetPosition }) {
-  const { format } = useFimsCurrency()
+const positionKey = (position: SimpleAssetPosition) => position.mint ?? position.symbol
+
+// v1 MarkerBar: a grey track, a colored segment growing from the marker
+// position with a 1s animation, and a small vertical marker at the value.
+function MarkerBar({
+  maxValue,
+  minValue,
+  positive,
+  value,
+}: {
+  maxValue: number
+  minValue: number
+  positive: boolean
+  value: number
+}) {
+  const [animatedMin, setAnimatedMin] = useState(value)
+  const [animatedMax, setAnimatedMax] = useState(value)
+
+  useEffect(() => {
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      setAnimatedMin(minValue)
+      setAnimatedMax(maxValue)
+      return
+    }
+    setAnimatedMin(value)
+    setAnimatedMax(value)
+    const timeout = setTimeout(() => {
+      setAnimatedMin(minValue)
+      setAnimatedMax(maxValue)
+    }, 100)
+    return () => clearTimeout(timeout)
+  }, [minValue, maxValue, value])
+
+  const color = positive ? 'var(--color-green-500)' : 'var(--color-red-500)'
+  return (
+    <div className="relative h-2">
+      <div className="absolute inset-0 rounded-full bg-muted" />
+      <div
+        className={cn(
+          'absolute h-full rounded-full',
+          animatedMin === animatedMax ? '' : 'transition-all duration-1000',
+        )}
+        style={{
+          backgroundColor: color,
+          left: `${Math.min(animatedMin, animatedMax)}%`,
+          width: `${Math.abs(animatedMax - animatedMin)}%`,
+        }}
+      />
+      <div
+        className="absolute -top-1 h-4 w-1 rounded-full ring-2 ring-background"
+        style={{ backgroundColor: color, left: `${value - 0.22}%` }}
+      />
+    </div>
+  )
+}
+
+function AssetRow({
+  hidden,
+  onToggle,
+  position,
+  selected,
+}: {
+  hidden: boolean
+  onToggle: () => void
+  position: SimpleAssetPosition
+  selected: boolean
+}) {
+  const { formatPrecise } = useFimsCurrency()
   const { t } = useTranslation('simple')
   const pnlPositive = (position.pnl ?? 0) >= 0
-  const money = (value: number) => (hidden ? '•••' : format(value))
+  const money = (value: number) => (hidden ? '•••' : formatPrecise(value))
   return (
-    <div className="flex items-start gap-3 px-4 py-3.5">
+    <button
+      aria-pressed={selected}
+      className={cn(
+        'flex w-full items-start gap-3 px-4 py-3.5 text-left transition-colors',
+        selected ? 'bg-primary/10' : 'hover:bg-muted/50',
+      )}
+      onClick={onToggle}
+      type="button"
+    >
       <SimpleUiTokenIcon icon={position.icon} mint={position.mint} symbol={position.symbol} />
       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
         <span className="truncate font-medium">{position.label ?? position.symbol}</span>
         <span className="text-muted-foreground text-sm tabular-nums">
-          {position.price != null ? money(position.price) : '—'}
+          {position.price != null ? formatPrecise(position.price) : '—'}
         </span>
         {position.invested != null && position.pnl != null ? (
           <span className="text-muted-foreground text-sm tabular-nums">
@@ -75,13 +157,13 @@ function AssetRow({ hidden, position }: { hidden: boolean; position: SimpleAsset
       </div>
       <div className="flex flex-col items-end gap-0.5">
         <span className="text-muted-foreground text-sm tabular-nums">
-          {formatNumber(position.units, { maximumFractionDigits: 4 })} {position.symbol}
+          {hidden ? '•••' : formatNumber(position.units, { maximumFractionDigits: 4 })} {position.symbol}
         </span>
         <span className="font-semibold tabular-nums">
           {position.currentValue != null ? money(position.currentValue) : '—'}
         </span>
       </div>
-    </div>
+    </button>
   )
 }
 
@@ -109,14 +191,15 @@ function SimpleAccountEmpty({ account }: { account: Account }) {
 }
 
 // Beginner "Mon Compte" — v1 parity: identity header, total + eye + refresh +
-// yield badge, gains bar, allocation donut / risk gauge toggle, per-asset list
-// including plain on-chain holdings, collapsible performance chart.
+// yield badge, marker gains bar, v1 donut / gauge with shared selection,
+// per-asset list including plain on-chain holdings, collapsible performance
+// chart with a sparkline teaser.
 export function SimpleFeatureAccount() {
   const account = useSimpleAccount()
   const network = useNetworkActive()
   const queryClient = useQueryClient()
   const { t } = useTranslation('simple')
-  const { format } = useFimsCurrency()
+  const { format, formatPrecise, formatShort } = useFimsCurrency()
   const memberQuery = useFimsMember(account.publicKey, account)
   const member = memberQuery.member
   const summary = useFimsMemberSummary(member?.id, account)
@@ -125,10 +208,13 @@ export function SimpleFeatureAccount() {
   const historic = useFimsUserHistoric(member?.id, account)
   const balances = useGetTokenBalancesState({ address: account.publicKey, network })
 
-  const [hidden, setHidden] = useState(false)
+  const [privacySetting, setPrivacySetting] = useSetting('fimsPrivacyHidden')
+  const hidden = privacySetting === 'true'
   const [visual, setVisual] = useState<'allocation' | 'risk'>('allocation')
   const [perfOpen, setPerfOpen] = useState(false)
+  const [selectedKey, setSelectedKey] = useState<null | string>(null)
   const money = (value: number) => (hidden ? '•••' : format(value))
+  const moneyShort = (value: number) => (hidden ? '•••' : formatShort(value))
 
   const tokenBySymbol = useMemo(() => new Map((tokens.data ?? []).map((token) => [token.symbol, token])), [tokens.data])
   // Ledger positions are the truth when they load (per-asset invested/pnl).
@@ -207,15 +293,25 @@ export function SimpleFeatureAccount() {
         })),
     [positions],
   )
-  const allocation = useMemo(
-    () =>
-      groupFimsPortfolioAllocation(
-        visualAssets,
-        t(($) => $.allocationOther),
-      ),
-    [visualAssets, t],
-  )
   const portfolioVolatility = useMemo(() => weightedFimsPortfolioVolatility(visualAssets), [visualAssets])
+
+  // v1 donut data: one slice per asset, no grouping.
+  const slices = useMemo(() => positions.filter((p) => p.currentValue !== null && p.currentValue > 0), [positions])
+  const selectedPosition = useMemo(
+    () => (selectedKey ? (positions.find((p) => positionKey(p) === selectedKey) ?? null) : null),
+    [positions, selectedKey],
+  )
+  // v1 rule: the gauge shows the selected asset's volatility when one is
+  // selected, otherwise the portfolio's. An asset with unknown volatility
+  // falls back to the portfolio figure rather than lying with a zero.
+  const gaugeVolatility = selectedPosition?.volatility != null ? selectedPosition.volatility : portfolioVolatility
+  const toggleSelected = (key: string) => setSelectedKey((current) => (current === key ? null : key))
+
+  const isFetching = useIsFetching({ queryKey: ['fims'] }) > 0 || balances.isLoading
+  const refresh = () => {
+    void queryClient.invalidateQueries({ queryKey: ['fims'] })
+    balances.refetch()
+  }
 
   if (memberQuery.isLoading || summary.isLoading) {
     return (
@@ -238,15 +334,78 @@ export function SimpleFeatureAccount() {
   const profitKnown = data.profit != null
   const profitPositive = (data.profit ?? 0) >= 0
 
-  const invested = data.invested != null ? Math.max(0, data.invested) : null
-  const gains = profitKnown ? Math.max(0, data.profit ?? 0) : 0
-  const loss = profitKnown ? Math.min(0, data.profit ?? 0) : 0
-  const barTotal = invested != null ? invested + gains - loss || 1 : 1
+  // v1 gainsBar math: the bar is a percentage scale from the marker.
+  const ratioPercent = (data.profitRatio ?? 0) * 100
+  const isOverKill = ratioPercent > 100
+  const overKillValue = isOverKill ? 10000 / (ratioPercent + 100) : 0
+  const markerValue = isOverKill ? overKillValue : profitPositive ? 0 : 100
+  const markerMin = isOverKill ? overKillValue : profitPositive ? 0 : Math.max(0, 100 - Math.abs(ratioPercent))
+  const markerMax = isOverKill ? 100 : profitPositive ? ratioPercent : 100
 
-  const refresh = () => {
-    void queryClient.invalidateQueries({ queryKey: ['fims'] })
-    balances.refetch()
-  }
+  // v1 warning, only on proven data: balances fully loaded, no error, no
+  // partial read — a failed RPC must never raise it.
+  const solItem = balances.items.find((item) => item.mint === NATIVE_MINT)
+  const noSolWarning =
+    !balances.isLoading &&
+    !balances.isError &&
+    !balances.isPartial &&
+    balances.items.length > 0 &&
+    (solItem?.balance ?? 0n) === 0n
+
+  const donutBox = (
+    <div className="relative mx-auto" style={{ height: VISUAL_SIZE, width: VISUAL_SIZE }}>
+      <div className="h-full w-full [&_.recharts-sector:focus]:outline-none [&_.recharts-sector]:outline-none [&_.recharts-surface]:outline-none [&_.recharts-wrapper]:outline-none">
+        <ResponsiveContainer height="100%" width="100%">
+          <PieChart>
+            <Pie
+              data={slices}
+              dataKey="currentValue"
+              endAngle={-270}
+              innerRadius="66%"
+              isAnimationActive={false}
+              nameKey="symbol"
+              outerRadius="100%"
+              startAngle={90}
+              stroke="var(--background)"
+              strokeWidth={1}
+            >
+              {slices.map((slice, index) => {
+                const key = positionKey(slice)
+                return (
+                  <Cell
+                    className="cursor-pointer"
+                    fill={DONUT_COLORS[index % DONUT_COLORS.length] ?? '#3b82f6'}
+                    key={key}
+                    onClick={() => toggleSelected(key)}
+                    opacity={selectedKey && selectedKey !== key ? 0.3 : 1}
+                  />
+                )
+              })}
+            </Pie>
+          </PieChart>
+        </ResponsiveContainer>
+      </div>
+      {selectedPosition?.price != null ? (
+        <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
+          <span className="px-6 text-center font-medium text-sm tabular-nums">
+            {t(($) => $.accountPrice)} : {formatPrecise(selectedPosition.price)}
+          </span>
+        </div>
+      ) : null}
+    </div>
+  )
+
+  const gaugeBox = (
+    <div className="mx-auto" style={{ height: VISUAL_SIZE, width: VISUAL_SIZE }}>
+      {gaugeVolatility !== null ? (
+        <FimsUiGauge value={gaugeVolatility} />
+      ) : (
+        <div className="flex h-full w-full items-center justify-center text-center text-muted-foreground text-sm">
+          {t(($) => $.accountRiskUnknown)}
+        </div>
+      )}
+    </div>
+  )
 
   return (
     <div className="flex flex-col gap-6">
@@ -273,14 +432,14 @@ export function SimpleFeatureAccount() {
             {money(displayedTotal)}
           </p>
           <div className="ml-auto flex shrink-0 items-center gap-1">
-            <Button onClick={() => setHidden((value) => !value)} size="icon" variant="ghost">
+            <Button onClick={() => void setPrivacySetting(hidden ? 'false' : 'true')} size="icon" variant="ghost">
               <UiIcon icon={hidden ? 'eyeOff' : 'watch'} />
               <span className="sr-only">
                 {hidden ? t(($) => $.accountShowAmounts) : t(($) => $.accountHideAmounts)}
               </span>
             </Button>
             <Button onClick={refresh} size="icon" variant="ghost">
-              <UiIcon icon="refresh" />
+              <UiIcon className={cn(isFetching && 'animate-spin')} icon="refresh" />
               <span className="sr-only">{t(($) => $.accountRefresh)}</span>
             </Button>
             {data.yearlyRate != null ? (
@@ -298,31 +457,38 @@ export function SimpleFeatureAccount() {
           </div>
         </div>
 
-        {invested != null && profitKnown ? (
+        {data.invested != null && profitKnown ? (
           <div className="space-y-1.5">
-            <p className="text-sm tabular-nums">
-              <span className="text-muted-foreground">{t(($) => $.accountGains)} : </span>
-              <span
-                className={cn(
-                  'font-medium',
-                  profitPositive ? 'text-green-600 dark:text-green-400' : 'text-red-600 dark:text-red-400',
-                )}
-              >
-                {money(data.profit ?? 0)}
-                {data.profitRatio != null ? ` (${formatPercent2(data.profitRatio)})` : ''}
+            <div className="flex items-baseline gap-2 text-sm tabular-nums">
+              {data.invested ? (
+                <span className="hidden whitespace-nowrap text-muted-foreground min-[420px]:inline">
+                  {t(($) => $.accountInvested)} {money(data.invested)}
+                </span>
+              ) : null}
+              <span className="ml-auto whitespace-nowrap">
+                <span className="text-muted-foreground">
+                  {profitPositive ? t(($) => $.accountGains) : t(($) => $.accountLoss)} :{' '}
+                </span>
+                <span
+                  className={cn(
+                    'font-medium',
+                    profitPositive ? 'text-green-600 dark:text-green-400' : 'text-red-600 dark:text-red-400',
+                  )}
+                >
+                  {money(data.profit ?? 0)}
+                  {data.profitRatio != null ? ` (${formatPercent2(data.profitRatio)})` : ''}
+                </span>
               </span>
-            </p>
-            <div className="flex h-1.5 w-full overflow-hidden rounded-full bg-muted">
-              <div className="bg-muted-foreground/60" style={{ width: `${(invested / barTotal) * 100}%` }} />
-              {gains > 0 ? <div className="bg-green-500" style={{ width: `${(gains / barTotal) * 100}%` }} /> : null}
-              {loss < 0 ? <div className="bg-red-500" style={{ width: `${(-loss / barTotal) * 100}%` }} /> : null}
             </div>
+            {data.profitRatio != null && data.profitRatio !== 0 ? (
+              <MarkerBar maxValue={markerMax} minValue={markerMin} positive={profitPositive} value={markerValue} />
+            ) : null}
           </div>
         ) : null}
 
-        {allocation.slices.length ? (
+        {slices.length ? (
           <div className="flex items-center gap-3">
-            <div className="flex shrink-0 flex-col gap-1">
+            <div className="flex shrink-0 flex-col gap-1 sm:hidden">
               <Button
                 aria-pressed={visual === 'allocation'}
                 onClick={() => setVisual('allocation')}
@@ -342,58 +508,34 @@ export function SimpleFeatureAccount() {
                 <span className="sr-only">{t(($) => $.accountRisk)}</span>
               </Button>
             </div>
-            <div className="min-w-0 flex-1">
-              {visual === 'allocation' ? (
-                <div className="h-44 w-full">
-                  <ResponsiveContainer height="100%" width="100%">
-                    <PieChart>
-                      <Pie
-                        data={allocation.slices}
-                        dataKey="valueEur"
-                        innerRadius="55%"
-                        nameKey="symbol"
-                        outerRadius="80%"
-                        paddingAngle={2}
-                      >
-                        {allocation.slices.map((slice, index) => (
-                          <Cell fill={DONUT_COLORS[index % DONUT_COLORS.length] ?? '#6366f1'} key={slice.mint} />
-                        ))}
-                      </Pie>
-                      <Tooltip formatter={(value) => (typeof value === 'number' ? money(value) : value)} />
-                    </PieChart>
-                  </ResponsiveContainer>
-                </div>
-              ) : portfolioVolatility !== null ? (
-                <FimsUiRiskGauge hidden={hidden} volatility={portfolioVolatility} />
-              ) : (
-                <p className="py-8 text-center text-muted-foreground text-sm">{t(($) => $.accountRiskUnknown)}</p>
-              )}
+            <div className="flex min-w-0 flex-1 items-center justify-center gap-6">
+              <div className={cn(visual === 'allocation' ? 'block' : 'hidden', 'sm:block')}>{donutBox}</div>
+              <div className={cn(visual === 'risk' ? 'block' : 'hidden', 'sm:block')}>{gaugeBox}</div>
             </div>
-          </div>
-        ) : null}
-        {allocation.slices.length && visual === 'allocation' ? (
-          <div className="flex flex-wrap justify-center gap-x-2 gap-y-1 text-xs">
-            {allocation.slices.map((slice, index) => (
-              <span className="inline-flex items-center gap-1 rounded-full border px-2 py-0.5" key={slice.mint}>
-                <span
-                  className="inline-block size-2 rounded-full"
-                  style={{ background: DONUT_COLORS[index % DONUT_COLORS.length] ?? '#6366f1' }}
-                />
-                <span>{slice.symbol}</span>
-                <span>{formatPercent(slice.ratio)}</span>
-                <span>{money(slice.valueEur)}</span>
-              </span>
-            ))}
           </div>
         ) : null}
       </section>
 
       <section className="flex flex-col gap-3">
         <h2 className="font-semibold text-base">{t(($) => $.accountAssets)}</h2>
-        <div className="flex flex-col divide-y divide-border rounded-2xl border border-border bg-card">
-          {positions.map((position) => (
-            <AssetRow hidden={hidden} key={position.mint ?? position.symbol} position={position} />
-          ))}
+        {noSolWarning ? (
+          <p className="rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-amber-700 text-sm dark:text-amber-400">
+            {t(($) => $.accountNoSol)}
+          </p>
+        ) : null}
+        <div className="flex flex-col divide-y divide-border overflow-hidden rounded-2xl border border-border bg-card">
+          {positions.map((position) => {
+            const key = positionKey(position)
+            return (
+              <AssetRow
+                hidden={hidden}
+                key={key}
+                onToggle={() => toggleSelected(key)}
+                position={position}
+                selected={selectedKey === key}
+              />
+            )
+          })}
           {positions.length === 0 ? (
             <p className="px-4 py-6 text-center text-muted-foreground text-sm">{t(($) => $.accountNoAssets)}</p>
           ) : null}
@@ -404,16 +546,41 @@ export function SimpleFeatureAccount() {
         <section className="flex flex-col rounded-2xl border border-border bg-card">
           <button
             aria-expanded={perfOpen}
-            className="flex w-full items-center justify-between px-4 py-3 font-semibold text-base"
+            className="flex w-full items-center gap-2 px-4 py-3 font-semibold text-base"
             onClick={() => setPerfOpen((open) => !open)}
             type="button"
           >
-            {t(($) => $.accountPerfTitle)}
-            <UiIcon className={cn('transition-transform', perfOpen ? '' : '-rotate-90')} icon="chevronDown" />
+            <span className="shrink-0">{t(($) => $.accountPerfTitle)}</span>
+            {!perfOpen ? (
+              <span className="h-10 min-w-0 flex-1">
+                <ResponsiveContainer height="100%" width="100%">
+                  <AreaChart data={historic.data ?? []} margin={{ bottom: 0, left: 0, right: 0, top: 0 }}>
+                    <Area
+                      dataKey="total"
+                      fill={SPARKLINE_COLOR}
+                      fillOpacity={0.15}
+                      isAnimationActive={false}
+                      stroke={SPARKLINE_COLOR}
+                      strokeWidth={1.5}
+                      type="monotone"
+                    />
+                  </AreaChart>
+                </ResponsiveContainer>
+              </span>
+            ) : null}
+            <UiIcon
+              className={cn('ml-auto shrink-0 transition-transform', perfOpen ? '' : '-rotate-90')}
+              icon="chevronDown"
+            />
           </button>
           {perfOpen ? (
             <div className="px-2 pb-3">
-              <FimsUiHistoricChart format={money} points={historic.data ?? []} />
+              <FimsUiHistoricChart
+                className="h-80 w-full"
+                format={money}
+                formatTick={moneyShort}
+                points={historic.data ?? []}
+              />
             </div>
           ) : null}
         </section>

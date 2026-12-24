@@ -1,8 +1,13 @@
 import { Headers, HttpServerRequest } from '@effect/platform'
 import { asc, eq, gt, or, sql } from 'drizzle-orm'
-import { Effect, Option } from 'effect'
+import { Effect, Either, Option } from 'effect'
+import {
+  chainRpcFallbackAllowed,
+  chainRpcFallbackDecision,
+  consumeChainFallbackQuota,
+} from '../../../chain-fallback-quota.js'
 import { addressBook, chainEvents, tokens, usedSignatures, userAddresses, users } from '../../../db/schema.js'
-import { DatabaseService, type Db, withDb } from '../../../db/service.js'
+import { DatabaseError, DatabaseService, type Db, withDb } from '../../../db/service.js'
 import { envInt } from '../../../env.js'
 import { FIMS_TONTINE_ADDRESS, FIMS_TREASURY_ADDRESS } from '../../../fims-constants.js'
 import {
@@ -211,12 +216,16 @@ const chainClientIp = (request: HttpServerRequest.HttpServerRequest) => {
   return firstForwardedIp(Option.getOrElse(Headers.get(request.headers, name), () => undefined))
 }
 
-const bumpBucket = (bucket: string) =>
+// Inner form keeps the real database cause so the degraded-mode fallback in
+// handleChainRpc can tell an infrastructure outage (Neon quota, socket) apart
+// from any other failure. The wrapper preserves the historical fail-closed
+// mapping for every other caller.
+const bumpBucketInner = (bucket: string) =>
   Effect.gen(function* () {
     const { db } = yield* DatabaseService
     const windowStart = new Date(Math.floor(Date.now() / CHAIN_WINDOW_MS) * CHAIN_WINDOW_MS)
     const result = yield* Effect.tryPromise({
-      catch: () => new RateLimited({ reason: 'rate limiter unavailable' }),
+      catch: (cause) => new DatabaseError({ cause }),
       try: () =>
         db.execute(sql`
           INSERT INTO rate_limits (bucket, window_start, count)
@@ -227,6 +236,9 @@ const bumpBucket = (bucket: string) =>
     })
     return Number((result as unknown as { rows?: { count: number }[] }).rows?.[0]?.count ?? 0)
   })
+
+const bumpBucket = (bucket: string) =>
+  bumpBucketInner(bucket).pipe(Effect.mapError(() => new RateLimited({ reason: 'rate limiter unavailable' })))
 
 const consumeChainQuota = (request: HttpServerRequest.HttpServerRequest, signer: string) =>
   Effect.gen(function* () {
@@ -380,17 +392,39 @@ export const handleChainRpc = ({ payload }: { payload: unknown }) =>
   Effect.gen(function* () {
     const request = yield* HttpServerRequest.HttpServerRequest
     const quotas = chainQuotas()
-    const [byIp, global] = yield* Effect.all(
-      [bumpBucket(`chain:rpc:ip:${chainClientIp(request)}`), bumpBucket('chain:global')],
-      { concurrency: 'unbounded' },
+    const ip = chainClientIp(request)
+    const quotaOutcome = yield* Effect.either(
+      Effect.all([bumpBucketInner(`chain:rpc:ip:${ip}`), bumpBucketInner('chain:global')], {
+        concurrency: 'unbounded',
+      }),
     )
-    if (byIp > quotas.ip || global > quotas.global) {
-      return yield* Effect.fail(new RateLimited({ reason: 'chain read quota exceeded — retry in a few minutes' }))
+    let fallbackActive = false
+    if (Either.isRight(quotaOutcome)) {
+      const [byIp, global] = quotaOutcome.right
+      if (byIp > quotas.ip || global > quotas.global) {
+        return yield* Effect.fail(new RateLimited({ reason: 'chain read quota exceeded — retry in a few minutes' }))
+      }
+    } else if (chainRpcFallbackDecision(quotaOutcome.left) === 'fallback') {
+      // Database down on an infrastructure error: keep read-only balance
+      // traffic alive through the in-memory fallback quota instead of
+      // failing the whole wallet closed.
+      fallbackActive = true
+    } else {
+      return yield* Effect.fail(new RateLimited({ reason: 'rate limiter unavailable' }))
     }
 
     const calls = Array.isArray(payload) ? payload : [payload]
     if (!calls.length || calls.length > CHAIN_RPC_BATCH_MAX || !calls.every(isRpcCall)) {
       return yield* Effect.fail(new BadRequest({ reason: 'unsupported JSON-RPC payload' }))
+    }
+
+    if (fallbackActive) {
+      if (!chainRpcFallbackAllowed(calls)) {
+        return yield* Effect.fail(new RateLimited({ reason: 'rate limiter unavailable' }))
+      }
+      if (!consumeChainFallbackQuota({ calls, ip })) {
+        return yield* Effect.fail(new RateLimited({ reason: 'chain read quota exceeded — retry in a few minutes' }))
+      }
     }
 
     const key = yield* Effect.try({

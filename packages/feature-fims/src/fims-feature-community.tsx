@@ -15,7 +15,7 @@ import { FimsUiTokenInfo } from './fims-ui-token-info.tsx'
 
 export function FimsFeatureCommunity() {
   const { t } = useTranslation('fims')
-  const { format } = useFimsCurrency()
+  const { format, formatShort } = useFimsCurrency()
   const dashboard = useFimsDashboard()
   const tokens = useFimsTokens()
   const historic = useFimsHistoric()
@@ -81,6 +81,7 @@ export function FimsFeatureCommunity() {
         <UiCard title={t(($) => $.perfTitle)}>
           <FimsUiHistoricChart
             format={format}
+            formatTick={formatShort}
             points={historic.data.map((point) => ({
               date: point.date,
               invested: point.invested,

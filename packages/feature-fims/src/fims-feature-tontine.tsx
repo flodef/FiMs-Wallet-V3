@@ -15,7 +15,7 @@ import { FimsUiTontineDonate } from './fims-ui-tontine-donate.tsx'
 // 'tontine' on the donor's own transaction list.
 export function FimsFeatureTontine({ account }: { account: Account }) {
   const { t } = useTranslation('fims')
-  const { format } = useFimsCurrency()
+  const { format, formatShort } = useFimsCurrency()
   const users = useFimsUsers()
   const tontineId = (users.data ?? []).find((u) => u.name.toLowerCase() === 'tontine')?.id
   const historic = useFimsUserHistoric(tontineId)
@@ -43,7 +43,7 @@ export function FimsFeatureTontine({ account }: { account: Account }) {
         {historic.isLoading ? (
           <UiLoader />
         ) : historic.data?.length ? (
-          <FimsUiHistoricChart format={format} points={historic.data} />
+          <FimsUiHistoricChart format={format} formatTick={formatShort} points={historic.data} />
         ) : null}
       </UiCard>
 

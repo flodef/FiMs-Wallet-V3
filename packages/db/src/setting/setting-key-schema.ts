@@ -7,6 +7,7 @@ export const settingKeySchema = z.enum([
   'chainExplorer',
   'fimsCurrency',
   'fimsLastSeenTransaction',
+  'fimsPrivacyHidden',
   'language',
   'privacyDevnetEnabled',
   'sendCapEur',
