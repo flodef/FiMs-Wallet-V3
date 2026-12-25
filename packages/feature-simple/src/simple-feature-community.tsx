@@ -259,31 +259,38 @@ export function SimpleFeatureCommunity() {
             )}
           </div>
 
-          <div className="flex flex-col">
+          <div className="flex flex-col gap-1">
             {fundTokens.map((row, index) => {
               const active = selected === row.token.symbol
-              const share = totalValue > 0 ? (row.metric?.value ?? 0) / totalValue : 0
+              const value = row.metric?.value ?? 0
+              const share = totalValue > 0 ? value / totalValue : 0
+              const maxValue = fundTokens[0]?.metric?.value ?? 1
+              const color = TOKEN_COLORS[index % TOKEN_COLORS.length] ?? '#3b82f6'
               return (
                 <button
                   className={cn(
-                    'flex items-center gap-2.5 rounded-xl px-2 py-2 text-left transition-colors hover:bg-muted/60',
+                    'flex flex-col gap-1 rounded-xl px-2 py-2 text-left transition-colors hover:bg-muted/60',
                     active ? 'bg-muted' : '',
                   )}
                   key={row.token.symbol}
                   onClick={() => setSelected(active ? null : row.token.symbol)}
                   type="button"
                 >
-                  <span
-                    className="h-3 w-3 shrink-0 rounded-full"
-                    style={{ backgroundColor: TOKEN_COLORS[index % TOKEN_COLORS.length] ?? '#3b82f6' }}
-                  />
-                  <SimpleUiTokenIcon icon={null} mint={row.token.address ?? null} symbol={row.token.symbol} />
-                  <span className="min-w-0 flex-1 truncate text-sm">{row.token.label}</span>
-                  <span className="text-muted-foreground text-xs tabular-nums">
-                    {formatNumber(share, { maximumFractionDigits: 1, style: 'percent' })}
+                  <span className="flex items-center gap-2.5">
+                    <SimpleUiTokenIcon icon={null} mint={row.token.address ?? null} symbol={row.token.symbol} />
+                    <span className="min-w-0 flex-1 truncate font-medium text-sm">{row.token.label}</span>
+                    <span className="shrink-0 text-muted-foreground text-xs tabular-nums">
+                      {formatNumber(share, { maximumFractionDigits: 1, style: 'percent' })}
+                    </span>
+                    <span className="shrink-0 font-semibold text-sm tabular-nums">{money(value)}</span>
                   </span>
-                  <span className="w-24 text-right font-medium text-sm tabular-nums">
-                    {money(row.metric?.value ?? 0)}
+                  {/* v1 BarList: a thin bar in the slice color, sized against
+                      the largest row so proportions read at a glance. */}
+                  <span className="h-1.5 w-full overflow-hidden rounded-full bg-muted/50">
+                    <span
+                      className="block h-full rounded-full transition-all duration-700"
+                      style={{ backgroundColor: color, width: `${Math.max(2, (value / maxValue) * 100)}%` }}
+                    />
                   </span>
                 </button>
               )
