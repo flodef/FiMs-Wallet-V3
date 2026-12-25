@@ -75,6 +75,12 @@ export const withDegraded = <A, E, R, A2, E2, R2>(
 const SHEET_CACHE_TTL_MS = 5 * 60 * 1000
 const sheetCache = new Map<string, { at: number; rows: string[][] }>()
 
+/** Test hook: the 5-minute sheet cache is module-level, so specs that stub
+ * fetch per-case must be able to start from a cold cache. */
+export function sheetCacheClear() {
+  sheetCache.clear()
+}
+
 async function fetchSheetTab(tab: string, range: string): Promise<string[][]> {
   const key = `${tab}!${range}`
   const cached = sheetCache.get(key)
@@ -152,18 +158,25 @@ export interface SheetUserHistoricPoint {
 
 const SHEET_SERIAL_EPOCH_MS = Date.UTC(1899, 11, 30)
 
+/** Google Sheets serial date -> Date, null when blank/NaN/non-positive. */
+export function sheetSerialDate(cell: string | undefined): Date | null {
+  const serial = Number(cell ?? '')
+  if ((cell ?? '') === '' || Number.isNaN(serial) || serial <= 0) return null
+  return new Date(SHEET_SERIAL_EPOCH_MS + serial * 86_400_000)
+}
+
 export async function sheetUserHistoric(userId: number): Promise<SheetUserHistoricPoint[]> {
   try {
     const rows = await fetchSheetTab(String(userId), 'A1:I2000')
     const points: SheetUserHistoricPoint[] = []
     for (const row of rows) {
       const [serial, , invested, , , , , , total] = row
-      const serialNumber = Number(serial ?? '')
-      if ((serial ?? '') === '' || Number.isNaN(serialNumber) || serialNumber <= 0) continue
+      const date = sheetSerialDate(serial)
+      if (!date) continue
       const investedNumber = Number(invested ?? '')
       const totalNumber = Number(total ?? '')
       points.push({
-        date: new Date(SHEET_SERIAL_EPOCH_MS + serialNumber * 86_400_000),
+        date,
         invested: Number.isNaN(investedNumber) ? 0 : investedNumber,
         total: (total ?? '') === '' || Number.isNaN(totalNumber) ? null : totalNumber,
         userId,
@@ -228,6 +241,41 @@ export async function sheetTokens(): Promise<SheetToken[]> {
     })
   }
   return tokens
+}
+
+/** Price tab: row 1 = header "Date" then one column per token in the
+ * exact `fimsPriceKey` format ("FiMs Token (FiMs)"). Column A is a Google
+ * serial date, rows come newest first. Headers are exposed as-is — the
+ * "EUR to USD (EURC)" conversion column is just another series, no special
+ * casing. Blank, NaN and non-positive prices are skipped. */
+export interface SheetPricePoint {
+  date: Date
+  price: number
+  token: string
+}
+
+export async function sheetPrices(token?: string): Promise<SheetPricePoint[]> {
+  try {
+    const rows = await fetchSheetTab('Price', 'A1:Z3000')
+    const [header, ...body] = rows
+    if (!header || header.length < 2) return []
+    const tokens = header.slice(1)
+    const points: SheetPricePoint[] = []
+    for (const row of body) {
+      const date = sheetSerialDate(row[0])
+      if (!date) continue
+      for (const [columnIndex, key] of tokens.entries()) {
+        if (!key) continue
+        if (token !== undefined && key !== token) continue
+        const price = Number(row[columnIndex + 1] ?? '')
+        if ((row[columnIndex + 1] ?? '') === '' || Number.isNaN(price) || price <= 0) continue
+        points.push({ date, price, token: key })
+      }
+    }
+    return points.sort((a, b) => a.date.getTime() - b.date.getTime() || (a.token < b.token ? -1 : 1))
+  } catch {
+    return []
+  }
 }
 
 // ---------------------------------------------------------------------------

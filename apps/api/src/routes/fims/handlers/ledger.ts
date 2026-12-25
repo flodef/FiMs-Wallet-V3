@@ -12,7 +12,7 @@ import {
   users,
 } from '../../../db/schema.js'
 import { withDb } from '../../../db/service.js'
-import { sheetMembers, sheetTokens, sheetUserHistoric, withDegraded } from '../../../degraded.js'
+import { sheetMembers, sheetPrices, sheetTokens, sheetUserHistoric, withDegraded } from '../../../degraded.js'
 import { memberCirculation, memberSummary } from '../../../member-stats.js'
 import {
   isAdminAddress,
@@ -353,14 +353,19 @@ export const handlePrices = ({
   urlParams: { limit?: number | undefined; offset?: number | undefined; token?: string | undefined }
 }) => {
   const { limit, offset } = pageParams(urlParams)
-  return withDb((db) =>
-    db
-      .select()
-      .from(prices)
-      .where(urlParams.token ? eq(prices.token, urlParams.token) : undefined)
-      .orderBy(asc(prices.date), asc(prices.token))
-      .limit(limit)
-      .offset(offset),
+  return withDegraded(
+    withDb((db) =>
+      db
+        .select()
+        .from(prices)
+        .where(urlParams.token ? eq(prices.token, urlParams.token) : undefined)
+        .orderBy(asc(prices.date), asc(prices.token))
+        .limit(limit)
+        .offset(offset),
+    ),
+    // Sheet fallback: the Price tab mirrors the same series the database
+    // holds, public data with no visibility rule.
+    () => Effect.promise(async () => (await sheetPrices(urlParams.token)).slice(offset, offset + limit)),
   )
 }
 

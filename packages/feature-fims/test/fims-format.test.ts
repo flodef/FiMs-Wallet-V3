@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { formatShortCurrency, getPrecision } from '../src/fims-format.ts'
+import { formatPreciseCurrency, formatShortCurrency, getPrecision } from '../src/fims-format.ts'
 
 describe('getPrecision', () => {
   describe('expected behavior', () => {
@@ -116,6 +116,23 @@ describe('formatShortCurrency', () => {
 
       // ASSERT
       expect(result).toMatch(/1[.,]8\s?K/)
+    })
+  })
+})
+
+describe('formatPreciseCurrency min precision', () => {
+  describe('expected behavior', () => {
+    it('should distinguish close FiMs prices when the tick step demands more decimals', () => {
+      // ARRANGE
+      expect.assertions(2)
+
+      // ACT
+      const result = formatPreciseCurrency(1.1947, 'EUR', undefined, 4)
+      const result1 = formatPreciseCurrency(1.1951, 'EUR', undefined, 4)
+
+      // ASSERT
+      expect(result).not.toBe(result1)
+      expect(result).toContain('1947')
     })
   })
 })

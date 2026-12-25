@@ -2,10 +2,10 @@ import { useTranslation } from '@workspace/i18n'
 import { formatDateTime, formatNumber } from '@workspace/i18n/format'
 import { Button } from '@workspace/ui/components/button'
 import { UiCard } from '@workspace/ui/components/ui-card'
+import { UiLineChart } from '@workspace/ui/components/ui-line-chart'
 import { UiLoader } from '@workspace/ui/components/ui-loader'
 import { cn } from '@workspace/ui/lib/utils'
 import { useMemo, useState } from 'react'
-import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { useFimsPrices } from './data-access/use-fims.tsx'
 import { formatPercent } from './fims-format.ts'
 import { isSafeSymbol } from './fims-risk.ts'
@@ -61,10 +61,14 @@ export function FimsUiTokenChart() {
   const [period, setPeriod] = useState<Period>('30d')
   const [scaleMode, setScaleMode] = useState<ScaleMode>('linear')
 
+  // Series keys are the sheet headers "Label (Symbol)" — the FiMs default
+  // selection must match on the parenthesized symbol, not the full key.
+  const fimsKey = series.find((s) => s.symbol.endsWith('(FiMs)'))?.symbol
+
   const selectedSeries = useMemo(() => {
-    const wanted = selected.length ? selected : series.some((s) => s.symbol === 'FiMs') ? ['FiMs'] : []
+    const wanted = selected.length ? selected : fimsKey ? [fimsKey] : []
     return series.filter((s) => wanted.includes(s.symbol))
-  }, [series, selected])
+  }, [fimsKey, series, selected])
 
   // Rebased to 100 when several series are compared — raw price otherwise.
   const rebased = selectedSeries.length > 1
@@ -110,11 +114,11 @@ export function FimsUiTokenChart() {
 
   const toggle = (symbol: string) =>
     setSelected((current) => {
-      const base = current.length ? current : ['FiMs']
+      const base = current.length ? current : fimsKey ? [fimsKey] : []
       return base.includes(symbol) ? base.filter((s) => s !== symbol) : [...base, symbol]
     })
 
-  const isSelected = (symbol: string) => (selected.length ? selected : ['FiMs']).includes(symbol)
+  const isSelected = (symbol: string) => (selected.length ? selected : fimsKey ? [fimsKey] : []).includes(symbol)
 
   return (
     <UiCard title={t(($) => $.tokenChartTitle)}>
@@ -177,53 +181,31 @@ export function FimsUiTokenChart() {
               </Button>
             </div>
           </div>
-          <div className="h-64 w-full">
-            <ResponsiveContainer height="100%" width="100%">
-              <LineChart data={data} margin={{ bottom: 0, left: 0, right: 8, top: 8 }}>
-                <CartesianGrid className="stroke-muted" strokeDasharray="3 3" vertical={false} />
-                <XAxis
-                  className="text-xs"
-                  dataKey="date"
-                  minTickGap={40}
-                  tickFormatter={(iso: string) => formatDateTime(iso, { month: 'short', year: '2-digit' })}
-                  tickLine={false}
-                />
-                <YAxis
-                  className="text-xs"
-                  domain={['auto', 'auto']}
-                  scale={scaleMode}
-                  tickFormatter={(v: number) => formatNumber(v, { maximumFractionDigits: 0 })}
-                  tickLine={false}
-                  width={44}
-                />
-                <Tooltip
-                  formatter={(value, name) => [
-                    typeof value === 'number'
-                      ? rebased
-                        ? formatNumber(value, { maximumFractionDigits: 1 })
-                        : formatNumber(value, { maximumSignificantDigits: 6 })
-                      : String(value ?? '—'),
-                    String(name ?? ''),
-                  ]}
-                  labelFormatter={(label) =>
-                    typeof label === 'string' ? formatDateTime(label, { dateStyle: 'medium' }) : String(label ?? '')
-                  }
-                />
-                {selectedSeries.map((s) => (
-                  <Line
-                    connectNulls
-                    dataKey={s.symbol}
-                    dot={false}
-                    isAnimationActive={false}
-                    key={s.symbol}
-                    stroke={colorBySymbol.get(s.symbol) ?? '#64748b'}
-                    strokeWidth={2}
-                    type="monotone"
-                  />
-                ))}
-              </LineChart>
-            </ResponsiveContainer>
-          </div>
+          <UiLineChart
+            connectNulls
+            formatDate={(iso) => formatDateTime(iso, { dateStyle: 'medium' })}
+            formatDateTick={(iso) => formatDateTime(iso, { month: 'short', year: '2-digit' })}
+            formatValue={(value) =>
+              rebased
+                ? formatNumber(value, { maximumFractionDigits: 1 })
+                : formatNumber(value, { maximumSignificantDigits: 6 })
+            }
+            height={256}
+            label={t(($) => $.tokenChartTitle)}
+            points={data.map((row) => ({
+              date: String(row['date']),
+              values: Object.fromEntries(
+                selectedSeries.map((seriesItem) => [seriesItem.symbol, row[seriesItem.symbol] as number | undefined]),
+              ),
+            }))}
+            scale={scaleMode}
+            series={selectedSeries.map((seriesItem) => ({
+              color: colorBySymbol.get(seriesItem.symbol) ?? '#64748b',
+              key: seriesItem.symbol,
+              label: seriesItem.symbol,
+            }))}
+            showLegend={false}
+          />
           <div className="flex flex-wrap gap-2">
             {variations.map((v) => (
               <div className="rounded-md border px-2 py-1 text-xs" key={v.symbol}>

@@ -12,6 +12,7 @@ import {
   LucideCheck,
   LucideCheckCircle,
   LucideChevronDown,
+  LucideChevronLeft,
   LucideChevronRight,
   LucideChevronsUpDown,
   LucideCircleX,
@@ -72,6 +73,7 @@ export type UiIconName =
   | 'check'
   | 'checkCircle'
   | 'chevronDown'
+  | 'chevronLeft'
   | 'chevronRight'
   | 'chevronsUpDown'
   | 'circleX'
@@ -128,6 +130,7 @@ const uiIconMap = new Map<UiIconName, UiIconLucide>()
   .set('check', LucideCheck)
   .set('checkCircle', LucideCheckCircle)
   .set('chevronDown', LucideChevronDown)
+  .set('chevronLeft', LucideChevronLeft)
   .set('chevronRight', LucideChevronRight)
   .set('chevronsUpDown', LucideChevronsUpDown)
   .set('circleX', LucideCircleX)

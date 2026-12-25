@@ -29,7 +29,14 @@ export function useFimsCurrency() {
     () => (value: number) => formatPreciseCurrency(value, currency, rates),
     [currency, rates],
   )
+  // Chart formatter matching the ui-line-chart (value, decimals) signature:
+  // decimals comes from the tick step so narrow price ranges never print
+  // duplicate labels.
+  const formatPreciseTick = useMemo(
+    () => (value: number, decimals: number) => formatPreciseCurrency(value, currency, rates, decimals),
+    [currency, rates],
+  )
   const formatShort = useMemo(() => (value: number) => formatShortCurrency(value, currency, rates), [currency, rates])
 
-  return { currency, format, formatPrecise, formatShort, rates, setCurrency: setStored }
+  return { currency, format, formatPrecise, formatPreciseTick, formatShort, rates, setCurrency: setStored }
 }

@@ -1,10 +1,9 @@
 import { useTranslation } from '@workspace/i18n'
 import { Button } from '@workspace/ui/components/button'
+import { UiDonut } from '@workspace/ui/components/ui-donut'
 import { UiIcon } from '@workspace/ui/components/ui-icon'
 import { cn } from '@workspace/ui/lib/utils'
 import { useMemo, useState } from 'react'
-// biome-ignore lint/suspicious/noDeprecatedImports: Cell is the current PieChart slice API in this recharts version
-import { Cell, Pie, PieChart, ResponsiveContainer, Tooltip } from 'recharts'
 import { useFimsCurrency } from './data-access/use-fims-currency.tsx'
 import type { FimsMemberSummary, FimsToken, FimsUserHistoricPoint } from './fims-api.ts'
 import { formatPercent } from './fims-format.ts'
@@ -72,39 +71,21 @@ export function FimsUiPortfolioExtras({
   const allocationPanel = allocation.slices.length ? (
     <div className="space-y-2">
       <div className="text-center text-muted-foreground text-xs">{t(($) => $.allocationTitle)}</div>
-      <div className="h-40 w-full [&_.recharts-sector:focus]:outline-none [&_.recharts-sector]:outline-none [&_.recharts-surface]:outline-none [&_.recharts-wrapper]:outline-none">
-        <ResponsiveContainer height="100%" width="100%">
-          <PieChart>
-            <Pie
-              data={allocation.slices}
-              dataKey="valueEur"
-              innerRadius="55%"
-              nameKey="symbol"
-              outerRadius="80%"
-              paddingAngle={2}
-            >
-              {allocation.slices.map((slice, index) => (
-                <Cell
-                  cursor={slice.isOther ? undefined : 'pointer'}
-                  fill={DONUT_COLORS[index % DONUT_COLORS.length] ?? '#6366f1'}
-                  key={slice.mint}
-                  onClick={() => toggleSlice(slice)}
-                  opacity={selected && selected.mint !== slice.mint ? 0.35 : 1}
-                />
-              ))}
-            </Pie>
-            <Tooltip
-              contentStyle={{
-                background: 'var(--popover)',
-                border: '1px solid var(--border)',
-                borderRadius: 'var(--radius)',
-                color: 'var(--popover-foreground)',
-              }}
-              formatter={(value) => (typeof value === 'number' ? money(value) : value)}
-              labelStyle={{ color: 'var(--popover-foreground)' }}
-            />
-          </PieChart>
-        </ResponsiveContainer>
+      <div className="flex h-40 w-full items-center justify-center">
+        <UiDonut
+          label={t(($) => $.allocationTitle)}
+          onSelect={(key) => {
+            const slice = allocation.slices.find((item) => item.mint === key)
+            if (slice) toggleSlice(slice)
+          }}
+          selectedKey={selected?.mint ?? null}
+          size={160}
+          slices={allocation.slices.map((slice, index) => ({
+            color: DONUT_COLORS[index % DONUT_COLORS.length] ?? '#6366f1',
+            key: slice.mint,
+            value: slice.valueEur,
+          }))}
+        />
       </div>
       <div className="flex flex-wrap justify-center gap-x-2 gap-y-1 text-xs">
         {allocation.slices.map((slice, index) => (

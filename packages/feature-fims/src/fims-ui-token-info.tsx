@@ -2,34 +2,23 @@ import { useTranslation } from '@workspace/i18n'
 import { formatNumber } from '@workspace/i18n/format'
 import { Badge } from '@workspace/ui/components/badge'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@workspace/ui/components/dialog'
+import { UiLineChart } from '@workspace/ui/components/ui-line-chart'
 import { UiLoader } from '@workspace/ui/components/ui-loader'
 import { ellipsify } from '@workspace/ui/lib/ellipsify'
 import { useMemo, useState } from 'react'
-import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { useFimsPrices } from './data-access/use-fims.tsx'
 import { useFimsCurrency } from './data-access/use-fims-currency.tsx'
 import type { FimsToken } from './fims-api.ts'
 import { formatDate, formatPercent } from './fims-format.ts'
 import { fimsPriceKey } from './fims-performance.ts'
 
-// v1 token periods: the price feed is daily, so a "day" window is the last
-// two points, a year is the whole series.
-const PERIODS = [
-  { key: 'day', points: 2 },
-  { key: 'week', points: 8 },
-  { key: 'month', points: 31 },
-  { key: 'quarter', points: 92 },
-  { key: 'year', points: Number.POSITIVE_INFINITY },
-] as const
-type PeriodKey = (typeof PERIODS)[number]['key']
-
-const RISK_BANDS: { label: 'riskHigh' | 'riskLow' | 'riskMedium' | 'riskVeryHigh' | 'riskVeryLow'; max: number }[] = [
-  { label: 'riskVeryLow', max: 0.2 },
-  { label: 'riskLow', max: 0.4 },
-  { label: 'riskMedium', max: 0.6 },
-  { label: 'riskHigh', max: 0.8 },
-  { label: 'riskVeryHigh', max: 1.01 },
-]
+import {
+  FIMS_TOKEN_PERIODS,
+  type FimsTokenPeriodKey,
+  fimsRiskBand,
+  fimsTokenPeriodRising,
+  sliceFimsTokenPeriod,
+} from './fims-token-periods.ts'
 
 // v1 TokenInfo drawer: price, yield, risk band, inception price/date,
 // description and the single-token price chart with a period selector.
@@ -43,10 +32,10 @@ export function FimsUiTokenInfo({
   token: FimsToken | null
 }) {
   const { t } = useTranslation('fims')
-  const { format } = useFimsCurrency()
+  const { format, formatPreciseTick } = useFimsCurrency()
   const prices = useFimsPrices(token ? fimsPriceKey(token) : undefined)
-  const [period, setPeriod] = useState<PeriodKey>('month')
-  const periodLabels: Record<PeriodKey, string> = {
+  const [period, setPeriod] = useState<FimsTokenPeriodKey>('month')
+  const periodLabels: Record<FimsTokenPeriodKey, string> = {
     day: t(($) => $.tokenInfoPeriod_day),
     month: t(($) => $.tokenInfoPeriod_month),
     quarter: t(($) => $.tokenInfoPeriod_quarter),
@@ -54,15 +43,11 @@ export function FimsUiTokenInfo({
     year: t(($) => $.tokenInfoPeriod_year),
   }
 
-  const points = useMemo(() => {
-    const all = prices.data ?? []
-    const count = PERIODS.find((item) => item.key === period)?.points ?? 31
-    return all.slice(-count)
-  }, [prices.data, period])
-  const rising = points.length > 1 && (points.at(-1)?.price ?? 0) >= (points[0]?.price ?? 0)
+  const points = useMemo(() => sliceFimsTokenPeriod(prices.data ?? [], period), [prices.data, period])
+  const rising = fimsTokenPeriodRising(points)
 
   if (!token) return null
-  const risk = RISK_BANDS.find((band) => (token.volatility ?? 0) < band.max)
+  const risk = fimsRiskBand(token.volatility ?? 0)
 
   return (
     <Dialog onOpenChange={onOpenChange} open={open}>
@@ -103,52 +88,35 @@ export function FimsUiTokenInfo({
           {token.description ? <p className="text-muted-foreground text-sm">{token.description}</p> : null}
 
           <div className="flex gap-1">
-            {PERIODS.map((item) => (
-              <Badge
-                className="cursor-pointer"
+            {FIMS_TOKEN_PERIODS.map((item) => (
+              <button
+                aria-pressed={period === item.key}
+                className={
+                  period === item.key
+                    ? 'inline-flex items-center rounded-md border border-transparent bg-primary px-2.5 py-0.5 font-semibold text-primary-foreground text-xs'
+                    : 'inline-flex items-center rounded-md border border-input bg-transparent px-2.5 py-0.5 font-semibold text-foreground text-xs hover:bg-muted'
+                }
                 key={item.key}
                 onClick={() => setPeriod(item.key)}
-                variant={period === item.key ? 'default' : 'outline'}
+                type="button"
               >
                 {periodLabels[item.key]}
-              </Badge>
+              </button>
             ))}
           </div>
           {prices.isLoading ? (
             <UiLoader />
           ) : (
-            <div className="h-44 w-full">
-              <ResponsiveContainer height="100%" width="100%">
-                <LineChart data={points} margin={{ bottom: 0, left: 0, right: 8, top: 8 }}>
-                  <CartesianGrid className="stroke-muted" strokeDasharray="3 3" vertical={false} />
-                  <XAxis
-                    className="text-xs"
-                    dataKey="date"
-                    minTickGap={40}
-                    tickFormatter={(iso: string) => formatDate(iso)}
-                    tickLine={false}
-                  />
-                  <YAxis
-                    className="text-xs"
-                    domain={['auto', 'auto']}
-                    tickFormatter={(value: number) => format(value)}
-                    tickLine={false}
-                    width={70}
-                  />
-                  <Tooltip
-                    formatter={(value) => [typeof value === 'number' ? format(value) : '—', token.symbol]}
-                    labelFormatter={(iso) => formatDate(String(iso))}
-                  />
-                  <Line
-                    dataKey="price"
-                    dot={false}
-                    stroke={rising ? '#22c55e' : '#ef4444'}
-                    strokeWidth={2}
-                    type="monotone"
-                  />
-                </LineChart>
-              </ResponsiveContainer>
-            </div>
+            <UiLineChart
+              formatDate={(iso) => formatDate(iso)}
+              formatDateTick={(iso) => formatDate(iso)}
+              formatValue={formatPreciseTick}
+              height={176}
+              label={t(($) => $.chartPriceHistory)}
+              points={points.map((point) => ({ date: point.date, values: { price: point.price } }))}
+              series={[{ color: rising ? '#22c55e' : '#ef4444', key: 'price', label: token.symbol }]}
+              showLegend={false}
+            />
           )}
         </div>
       </DialogContent>

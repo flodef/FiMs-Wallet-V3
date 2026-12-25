@@ -3,7 +3,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   isInfraDbError,
   issueStatelessSession,
+  sheetCacheClear,
   sheetMembers,
+  sheetPrices,
   sheetTokens,
   sheetUserHistoric,
   verifyStatelessSession,
@@ -394,6 +396,94 @@ describe('sheetTokens parsing', () => {
       expect(result[0]?.volatility).toBeNull()
       expect(result[0]?.inceptionPrice).toBeNull()
       expect(result[0]?.description).toBeNull()
+    })
+  })
+})
+
+describe('sheetPrices', () => {
+  beforeEach(() => {
+    process.env['GOOGLE_SPREADSHEET_ID'] = 'test-sheet'
+    process.env['GOOGLE_API_KEY'] = 'test-key'
+    sheetCacheClear()
+  })
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  describe('expected behavior', () => {
+    it('should expand newest-first rows into ascending dated points per token column', async () => {
+      // ARRANGE
+      expect.assertions(6)
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async () =>
+          sheetResponse([
+            ['Date', 'FiMs Token (FiMs)', 'EUR to USD (EURC)'],
+            ['45658', '1.2', '1.08'],
+            ['45657', '1.1', '1.07'],
+          ]),
+        ),
+      )
+
+      // ACT
+      const result = await sheetPrices()
+
+      // ASSERT
+      expect(result).toHaveLength(4)
+      expect(result[0]?.date.toISOString()).toBe('2024-12-31T00:00:00.000Z')
+      expect(result[0]?.token).toBe('EUR to USD (EURC)')
+      expect(result[0]?.price).toBe(1.07)
+      expect(result[3]?.token).toBe('FiMs Token (FiMs)')
+      expect(result[3]?.price).toBe(1.2)
+    })
+
+    it('should filter by token and skip blank, NaN and non-positive prices', async () => {
+      // ARRANGE
+      expect.assertions(2)
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async () =>
+          sheetResponse([
+            ['Date', 'FiMs Token (FiMs)', 'EUR to USD (EURC)'],
+            ['45658', 'abc', '1.08'],
+            ['45657', '0', ''],
+            ['45656', '1.1', '-2'],
+          ]),
+        ),
+      )
+
+      // ACT
+      const result = await sheetPrices('FiMs Token (FiMs)')
+
+      // ASSERT
+      expect(result).toHaveLength(1)
+      expect(result[0]?.price).toBe(1.1)
+    })
+  })
+
+  describe('unexpected behavior', () => {
+    beforeEach(() => {
+      vi.spyOn(console, 'log').mockImplementation(() => {})
+    })
+
+    afterEach(() => {
+      vi.restoreAllMocks()
+    })
+
+    it('should return an empty array when the sheet fetch fails', async () => {
+      // ARRANGE
+      expect.assertions(1)
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async () => new Response('nope', { status: 500 })),
+      )
+
+      // ACT
+      const result = await sheetPrices()
+
+      // ASSERT
+      expect(result).toEqual([])
     })
   })
 })

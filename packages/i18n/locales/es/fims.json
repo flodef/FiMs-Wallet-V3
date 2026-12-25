@@ -62,6 +62,7 @@
   "chartPeriod7d": "7D",
   "chartPeriod30d": "30D",
   "chartPeriodAll": "Todo",
+  "chartPriceHistory": "Historial de precios",
   "chartScaleLinear": "Lineal",
   "chartScaleLog": "Log",
   "chartTotal": "Total",

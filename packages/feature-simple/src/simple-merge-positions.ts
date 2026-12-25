@@ -8,6 +8,9 @@ import { NATIVE_MINT } from '@workspace/solana-client/constants'
 // (no cost basis — invested/pnl stay null and hidden, never zeroed).
 export interface SimpleAssetPosition {
   currentValue: null | number
+  // True when the row comes from the fund ledger/sheet — drives the
+  // invested/gains lines and the transactions section of the asset panel.
+  fund?: boolean
   icon: null | string
   invested: null | number
   label: null | string
@@ -94,5 +97,10 @@ export function mergeSimplePositions({
     })
   }
 
-  return [...fundPositions, ...chainPositions.values()].sort((a, b) => (b.currentValue ?? 0) - (a.currentValue ?? 0))
+  // v1 rule: a fully exited token (units <= 0) leaves the list entirely —
+  // sold tokens must not reappear as zero rows when the database comes back.
+  const liveFundPositions = fundPositions.filter((position) => position.units > 0)
+  return [...liveFundPositions, ...chainPositions.values()].sort(
+    (a, b) => (b.currentValue ?? 0) - (a.currentValue ?? 0),
+  )
 }

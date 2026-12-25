@@ -49,17 +49,18 @@ export function formatPreciseCurrency(
   value: number,
   currency: FimsCurrency = 'EUR',
   rates: FimsCurrencyRates = DEFAULT_RATES,
+  minPrecision = 0,
 ) {
   if (currency === 'SOL') {
     return rates.sol > 0
       ? `${formatNumber(value * rates.sol, {
-          maximumFractionDigits: getPrecision(value * rates.sol),
-          minimumFractionDigits: getPrecision(value * rates.sol),
+          maximumFractionDigits: Math.max(getPrecision(value * rates.sol), minPrecision),
+          minimumFractionDigits: Math.max(getPrecision(value * rates.sol), minPrecision),
         })} SOL`
       : '—'
   }
   const converted = currency === 'USD' ? value * rates.usd : value
-  const precision = getPrecision(converted)
+  const precision = Math.max(getPrecision(converted), minPrecision)
   return formatMoney(converted, currency === 'USD' ? 'USD' : 'EUR', {
     maximumFractionDigits: precision,
     minimumFractionDigits: precision,

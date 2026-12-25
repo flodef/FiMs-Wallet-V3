@@ -105,10 +105,10 @@ export function FimsUiGauge({ value }: { value: number }) {
         </g>
       </svg>
       <div className="absolute inset-0 flex flex-col items-center justify-end text-center">
-        <div className="text-lg">
+        <div className="font-medium text-sm">
           {t(($) => $.riskTitle)} : {formatNumber(clamped, { maximumFractionDigits: 0, style: 'percent' })}
         </div>
-        <div className="text-sm">
+        <div className="font-medium text-sm">
           {t(($) => $.riskShort)} : {risk}
         </div>
       </div>

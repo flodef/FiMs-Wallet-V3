@@ -1,4 +1,4 @@
-<!-- cspell:ignore Jérémie jeremie jérémie -->
+<!-- cspell:ignore Jérémie jeremie jérémie sparkline -->
 
 # Agent Guidelines for FiMs Wallet
 
@@ -32,6 +32,8 @@ The v1 UI richness is the accepted baseline — do not reinvent or simplify it a
 - **Format**: `bun format` / `bun format:check`
 
 ## Code Style
+
+- **UI components are hand-written**: no new UI/chart dependency without the user's agreement (supply-chain risk). Charts live in `packages/ui` (`ui-donut`, `ui-line-chart`, `ui-sparkline`, pure math in `chart-math.ts`), drawers in `ui-drawer`.
 
 - **TypeScript**: Strict mode, consistent type definitions/imports
 - **Formatting**: Biome (single quotes, 120 width, no semicolons, trailing commas)

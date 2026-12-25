@@ -23,7 +23,6 @@
     "@workspace/vault-react": "workspace:*",
     "bn.js": "5.2.2",
     "react-router": "catalog:",
-    "recharts": "catalog:",
     "zod": "catalog:"
   },
   "devDependencies": {
@@ -41,8 +40,10 @@
     "./fims-constants": "./src/fims-constants.ts",
     "./fims-fee-config": "./src/fims-fee-config.ts",
     "./fims-format": "./src/fims-format.ts",
+    "./fims-performance": "./src/fims-performance.ts",
     "./fims-portfolio-visuals": "./src/fims-portfolio-visuals.ts",
-    "./fims-positions": "./src/fims-positions.ts"
+    "./fims-positions": "./src/fims-positions.ts",
+    "./fims-token-periods": "./src/fims-token-periods.ts"
   },
   "license": "MIT",
   "name": "@workspace/feature-fims",

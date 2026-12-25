@@ -141,3 +141,43 @@ describe('mergeSimplePositions', () => {
     })
   })
 })
+
+describe('merge-simple-positions exited positions', () => {
+  describe('expected behavior', () => {
+    it('should drop a fully exited fund position (units <= 0)', () => {
+      // ARRANGE
+      expect.assertions(2)
+      const exited = {
+        currentValue: 0,
+        icon: null,
+        invested: 100,
+        label: null,
+        mint: null,
+        pnl: -100,
+        price: null,
+        symbol: 'FLiP',
+        units: 0,
+        volatility: null,
+      }
+      const live = {
+        currentValue: 50,
+        icon: null,
+        invested: 40,
+        label: null,
+        mint: null,
+        pnl: 10,
+        price: 1,
+        symbol: 'FiMs',
+        units: 50,
+        volatility: 0,
+      }
+
+      // ACT
+      const result = mergeSimplePositions({ chainItems: [], fundPositions: [exited, live], tokenList: [] })
+
+      // ASSERT
+      expect(result).toHaveLength(1)
+      expect(result[0]?.symbol).toBe('FiMs')
+    })
+  })
+})

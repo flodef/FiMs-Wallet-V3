@@ -13,7 +13,6 @@
     "@workspace/solana-client-react": "workspace:*",
     "@workspace/ui": "workspace:*",
     "react-router": "catalog:",
-    "recharts": "catalog:",
     "spark-md5": "3.0.2"
   },
   "devDependencies": {
@@ -38,5 +37,6 @@
   "scripts": {
     "check-types": "tsc --noEmit",
     "test": "vitest run"
-  }
+  },
+  "version": "0.0.0"
 }

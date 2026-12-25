@@ -1,42 +1,26 @@
 import { useIsFetching, useQueryClient } from '@tanstack/react-query'
 import type { Account } from '@workspace/db/account/account'
-import { useNetworkActive } from '@workspace/db-react/use-network-active'
 import { useSetting } from '@workspace/db-react/use-setting'
-import {
-  useFimsEndpoint,
-  useFimsMember,
-  useFimsMemberSummary,
-  useFimsSignIn,
-  useFimsTokens,
-  useFimsTransactions,
-  useFimsUserHistoric,
-} from '@workspace/feature-fims/data-access/use-fims'
+import { useFimsEndpoint, useFimsSignIn } from '@workspace/feature-fims/data-access/use-fims'
 import { useFimsCurrency } from '@workspace/feature-fims/data-access/use-fims-currency'
-import { FIMS_KNOWN_MINTS } from '@workspace/feature-fims/fims-constants'
-import { STABLE_MINTS } from '@workspace/feature-fims/fims-portfolio-pricing-provider'
-import {
-  type FimsPortfolioVisualAsset,
-  weightedFimsPortfolioVolatility,
-} from '@workspace/feature-fims/fims-portfolio-visuals'
-import { computeFimsPositions } from '@workspace/feature-fims/fims-positions'
 import { FimsUiGauge } from '@workspace/feature-fims/fims-ui-gauge'
 import { FimsUiHistoricChart } from '@workspace/feature-fims/fims-ui-historic-chart'
-import { useGetTokenBalancesState } from '@workspace/feature-portfolio/data-access/use-get-token-balances'
 import { useTranslation } from '@workspace/i18n'
 import { formatNumber } from '@workspace/i18n/format'
 import { NATIVE_MINT } from '@workspace/solana-client/constants'
 import { fimsStoredSessionToken } from '@workspace/solana-client/fims-session'
 import { Button } from '@workspace/ui/components/button'
 import { Skeleton } from '@workspace/ui/components/skeleton'
+import { UiDonut } from '@workspace/ui/components/ui-donut'
 import { UiIcon } from '@workspace/ui/components/ui-icon'
+import { UiSparkline } from '@workspace/ui/components/ui-sparkline'
 import { cn } from '@workspace/ui/lib/utils'
-import { useEffect, useMemo, useState } from 'react'
-// biome-ignore lint/suspicious/noDeprecatedImports: Cell is the current PieChart slice API in this recharts version
-import { Area, AreaChart, Cell, Pie, PieChart, ResponsiveContainer } from 'recharts'
-import { mergeSimplePositions, type SimpleAssetPosition } from './simple-merge-positions.ts'
+import { type TouchEvent, useEffect, useState } from 'react'
+import { SimpleAssetPanel } from './simple-asset-panel.tsx'
+import type { SimpleAssetPosition } from './simple-merge-positions.ts'
 import { useSimpleAccount } from './simple-shell.tsx'
-import { SimpleUiAvatar } from './simple-ui-avatar.tsx'
 import { SimpleUiTokenIcon } from './simple-ui-token-icon.tsx'
+import { useSimplePortfolio } from './use-simple-portfolio.ts'
 
 // cspell:ignore sparkline
 
@@ -110,11 +94,13 @@ function MarkerBar({
 
 function AssetRow({
   hidden,
+  onOpen,
   onToggle,
   position,
   selected,
 }: {
   hidden: boolean
+  onOpen: () => void
   onToggle: () => void
   position: SimpleAssetPosition
   selected: boolean
@@ -123,47 +109,75 @@ function AssetRow({
   const { t } = useTranslation('simple')
   const pnlPositive = (position.pnl ?? 0) >= 0
   const money = (value: number) => (hidden ? '•••' : formatPrecise(value))
+  const [touchStart, setTouchStart] = useState<null | { x: number; y: number }>(null)
+
+  // v1 swipe-left on the row opens the details panel: horizontal, dominant
+  // and past 50px — vertical scrolling and plain taps never trigger it.
+  const handleTouchEnd = (event: TouchEvent) => {
+    if (!touchStart) return
+    const touch = event.changedTouches[0]
+    if (!touch) return
+    const dx = touch.clientX - touchStart.x
+    const dy = touch.clientY - touchStart.y
+    setTouchStart(null)
+    if (dx < -50 && Math.abs(dx) > Math.abs(dy)) onOpen()
+  }
+
   return (
-    <button
-      aria-pressed={selected}
-      className={cn(
-        'flex w-full items-start gap-3 px-4 py-3.5 text-left transition-colors',
-        selected ? 'bg-primary/10' : 'hover:bg-muted/50',
-      )}
-      onClick={onToggle}
-      type="button"
+    <div
+      className={cn('flex items-stretch transition-colors', selected ? 'bg-primary/10' : 'hover:bg-muted/50')}
+      onTouchEnd={handleTouchEnd}
+      onTouchStart={(event) => {
+        const touch = event.changedTouches[0]
+        if (touch) setTouchStart({ x: touch.clientX, y: touch.clientY })
+      }}
     >
-      <SimpleUiTokenIcon icon={position.icon} mint={position.mint} symbol={position.symbol} />
-      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <span className="truncate font-medium">{position.label ?? position.symbol}</span>
-        <span className="text-muted-foreground text-sm tabular-nums">
-          {position.price != null ? formatPrecise(position.price) : '—'}
-        </span>
-        {position.invested != null && position.pnl != null ? (
+      <button
+        aria-pressed={selected}
+        className="flex min-w-0 flex-1 items-start gap-3 px-4 py-3.5 text-left"
+        onClick={onToggle}
+        type="button"
+      >
+        <SimpleUiTokenIcon icon={position.icon} mint={position.mint} symbol={position.symbol} />
+        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+          <span className="truncate font-medium">{position.label ?? position.symbol}</span>
           <span className="text-muted-foreground text-sm tabular-nums">
-            {t(($) => $.accountInvested)} {money(position.invested)}
-            {' · '}
-            <span
-              className={cn(
-                'font-medium',
-                pnlPositive ? 'text-green-600 dark:text-green-400' : 'text-red-600 dark:text-red-400',
-              )}
-            >
-              {pnlPositive ? t(($) => $.accountGains) : t(($) => $.accountLoss)} {pnlPositive ? '+' : ''}
-              {money(position.pnl)}
-            </span>
+            {position.price != null ? formatPrecise(position.price) : '—'}
           </span>
-        ) : null}
-      </div>
-      <div className="flex flex-col items-end gap-0.5">
-        <span className="text-muted-foreground text-sm tabular-nums">
-          {hidden ? '•••' : formatNumber(position.units, { maximumFractionDigits: 4 })} {position.symbol}
-        </span>
-        <span className="font-semibold tabular-nums">
-          {position.currentValue != null ? money(position.currentValue) : '—'}
-        </span>
-      </div>
-    </button>
+          {position.invested != null && position.pnl != null ? (
+            <span className="text-muted-foreground text-sm tabular-nums">
+              {t(($) => $.accountInvested)} {money(position.invested)}
+              {' · '}
+              <span
+                className={cn(
+                  'font-medium',
+                  pnlPositive ? 'text-green-600 dark:text-green-400' : 'text-red-600 dark:text-red-400',
+                )}
+              >
+                {pnlPositive ? t(($) => $.accountGains) : t(($) => $.accountLoss)} {pnlPositive ? '+' : ''}
+                {money(position.pnl)}
+              </span>
+            </span>
+          ) : null}
+        </div>
+        <div className="flex flex-col items-end gap-0.5">
+          <span className="text-muted-foreground text-sm tabular-nums">
+            {hidden ? '•••' : formatNumber(position.units, { maximumFractionDigits: 4 })} {position.symbol}
+          </span>
+          <span className="font-semibold tabular-nums">
+            {position.currentValue != null ? money(position.currentValue) : '—'}
+          </span>
+        </div>
+      </button>
+      <button
+        aria-label={t(($) => $.assetOpenPanel, { name: position.label ?? position.symbol })}
+        className="flex min-h-11 w-11 shrink-0 items-center justify-center text-muted-foreground transition-colors hover:text-foreground"
+        onClick={onOpen}
+        type="button"
+      >
+        <UiIcon className="h-5 w-5" icon="chevronRight" />
+      </button>
+    </div>
   )
 }
 
@@ -190,117 +204,31 @@ function SimpleAccountEmpty({ account }: { account: Account }) {
   )
 }
 
-// Beginner "Mon Compte" — v1 parity: identity header, total + eye + refresh +
-// yield badge, marker gains bar, v1 donut / gauge with shared selection,
-// per-asset list including plain on-chain holdings, collapsible performance
-// chart with a sparkline teaser.
+// Beginner "Mon Compte" — v1 parity: total + eye + refresh + yield badge,
+// marker gains bar, v1 donut / gauge with shared selection, per-asset list
+// including plain on-chain holdings, collapsible performance chart with a
+// sparkline teaser, per-asset details drawer.
 export function SimpleFeatureAccount() {
   const account = useSimpleAccount()
-  const network = useNetworkActive()
   const queryClient = useQueryClient()
   const { t } = useTranslation('simple')
   const { format, formatPrecise, formatShort } = useFimsCurrency()
-  const memberQuery = useFimsMember(account.publicKey, account)
-  const member = memberQuery.member
-  const summary = useFimsMemberSummary(member?.id, account)
-  const tokens = useFimsTokens()
-  const transactions = useFimsTransactions(member ? { userId: member.id } : undefined, account, !!member)
-  const historic = useFimsUserHistoric(member?.id, account)
-  const balances = useGetTokenBalancesState({ address: account.publicKey, network })
+  const portfolio = useSimplePortfolio(account)
+  const { balances, displayedTotal, historic, member, positions, portfolioVolatility, summary, tokens, transactions } =
+    portfolio
 
   const [privacySetting, setPrivacySetting] = useSetting('fimsPrivacyHidden')
   const hidden = privacySetting === 'true'
   const [visual, setVisual] = useState<'allocation' | 'risk'>('allocation')
   const [perfOpen, setPerfOpen] = useState(false)
   const [selectedKey, setSelectedKey] = useState<null | string>(null)
+  const [panelIndex, setPanelIndex] = useState<null | number>(null)
   const money = (value: number) => (hidden ? '•••' : format(value))
   const moneyShort = (value: number) => (hidden ? '•••' : formatShort(value))
 
-  const tokenBySymbol = useMemo(() => new Map((tokens.data ?? []).map((token) => [token.symbol, token])), [tokens.data])
-  // Ledger positions are the truth when they load (per-asset invested/pnl).
-  // While they are unavailable — degraded database mode errors the
-  // transactions endpoint — the member summary still carries sheet-derived
-  // positions: same units and values, no cost basis. Never merge the two.
-  const fundPositions: SimpleAssetPosition[] = useMemo(() => {
-    const volatilityOf = (symbol: string, mint: null | string) =>
-      mint && STABLE_MINTS.has(mint) ? 0 : (tokenBySymbol.get(symbol)?.volatility ?? null)
-    if (transactions.data) {
-      return computeFimsPositions(transactions.data, tokens.data ?? []).map((p) => {
-        const token = tokenBySymbol.get(p.symbol)
-        const mint = token?.address ?? FIMS_KNOWN_MINTS[p.symbol] ?? null
-        return {
-          currentValue: p.currentValue,
-          icon: null,
-          invested: p.invested,
-          label: token?.label ?? null,
-          mint,
-          pnl: p.pnl,
-          price: token?.value ?? null,
-          symbol: p.symbol,
-          units: p.units,
-          volatility: volatilityOf(p.symbol, mint),
-        }
-      })
-    }
-    return (summary.data?.positions ?? [])
-      .filter((p) => p.units > 0)
-      .map((p) => {
-        const token = tokenBySymbol.get(p.symbol)
-        const mint = token?.address ?? FIMS_KNOWN_MINTS[p.symbol] ?? null
-        return {
-          currentValue: p.value,
-          icon: null,
-          invested: null,
-          label: token?.label ?? null,
-          mint,
-          pnl: null,
-          price: p.price,
-          symbol: p.symbol,
-          units: p.units,
-          volatility: volatilityOf(p.symbol, mint),
-        }
-      })
-  }, [transactions.data, tokens.data, summary.data, tokenBySymbol])
-
-  // Plain on-chain holdings (SOL, stablecoins, anything that is not already
-  // a fund position) join the list like v1 did. Balance loading never blocks
-  // the fund rows: the merge runs with whatever has arrived so far.
-  const positions = useMemo(
-    () => mergeSimplePositions({ chainItems: balances.items, fundPositions, tokenList: tokens.data ?? [] }),
-    [balances.items, fundPositions, tokens.data],
-  )
-
-  // Displayed total = sheet/ledger summary + the appended on-chain values.
-  // The merge carries fund positions unchanged, so the chain-only share is
-  // the difference between the two sums.
-  const positionsTotal = useMemo(() => positions.reduce((sum, p) => sum + (p.currentValue ?? 0), 0), [positions])
-  const fundPositionsTotal = useMemo(
-    () => fundPositions.reduce((sum, p) => sum + (p.currentValue ?? 0), 0),
-    [fundPositions],
-  )
-  const chainExtraTotal = positionsTotal - fundPositionsTotal
-
-  const visualAssets = useMemo<FimsPortfolioVisualAsset[]>(
-    () =>
-      positions
-        .filter((p) => p.currentValue !== null && p.currentValue > 0 && p.mint !== null)
-        .map((p) => ({
-          mint: p.mint as string,
-          priceEur: p.price,
-          symbol: p.symbol,
-          valueEur: p.currentValue as number,
-          volatility: p.volatility,
-        })),
-    [positions],
-  )
-  const portfolioVolatility = useMemo(() => weightedFimsPortfolioVolatility(visualAssets), [visualAssets])
-
   // v1 donut data: one slice per asset, no grouping.
-  const slices = useMemo(() => positions.filter((p) => p.currentValue !== null && p.currentValue > 0), [positions])
-  const selectedPosition = useMemo(
-    () => (selectedKey ? (positions.find((p) => positionKey(p) === selectedKey) ?? null) : null),
-    [positions, selectedKey],
-  )
+  const slices = positions.filter((p) => p.currentValue !== null && p.currentValue > 0)
+  const selectedPosition = selectedKey ? (positions.find((p) => positionKey(p) === selectedKey) ?? null) : null
   // v1 rule: the gauge shows the selected asset's volatility when one is
   // selected, otherwise the portfolio's. An asset with unknown volatility
   // falls back to the portfolio figure rather than lying with a zero.
@@ -313,11 +241,11 @@ export function SimpleFeatureAccount() {
     balances.refetch()
   }
 
-  if (memberQuery.isLoading || summary.isLoading) {
+  if (portfolio.isLoading) {
     return (
       <div className="flex flex-col gap-6">
-        <Skeleton className="h-12 w-48" />
         <Skeleton className="h-16 w-64" />
+        <Skeleton className="h-40 w-full rounded-xl" />
         <Skeleton className="h-40 w-full rounded-xl" />
       </div>
     )
@@ -328,9 +256,6 @@ export function SimpleFeatureAccount() {
     return <SimpleAccountEmpty account={account} />
   }
 
-  // v1 total: the fund summary plus the plain on-chain holdings — e.g.
-  // 800.71 € of FiMs tokens + 3.52 € of SOL = 804.23 € displayed.
-  const displayedTotal = data.total + chainExtraTotal
   const profitKnown = data.profit != null
   const profitPositive = (data.profit ?? 0) >= 0
 
@@ -354,51 +279,32 @@ export function SimpleFeatureAccount() {
 
   const donutBox = (
     <div className="relative mx-auto" style={{ height: VISUAL_SIZE, width: VISUAL_SIZE }}>
-      <div className="h-full w-full [&_.recharts-sector:focus]:outline-none [&_.recharts-sector]:outline-none [&_.recharts-surface]:outline-none [&_.recharts-wrapper]:outline-none">
-        <ResponsiveContainer height="100%" width="100%">
-          <PieChart>
-            <Pie
-              data={slices}
-              dataKey="currentValue"
-              endAngle={-270}
-              innerRadius="66%"
-              isAnimationActive={false}
-              nameKey="symbol"
-              outerRadius="100%"
-              startAngle={90}
-              stroke="var(--background)"
-              strokeWidth={1}
-            >
-              {slices.map((slice, index) => {
-                const key = positionKey(slice)
-                return (
-                  <Cell
-                    className="cursor-pointer"
-                    fill={DONUT_COLORS[index % DONUT_COLORS.length] ?? '#3b82f6'}
-                    key={key}
-                    onClick={() => toggleSelected(key)}
-                    opacity={selectedKey && selectedKey !== key ? 0.3 : 1}
-                  />
-                )
-              })}
-            </Pie>
-          </PieChart>
-        </ResponsiveContainer>
-      </div>
-      {selectedPosition?.price != null ? (
-        <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
-          <span className="px-6 text-center font-medium text-sm tabular-nums">
-            {t(($) => $.accountPrice)} : {formatPrecise(selectedPosition.price)}
-          </span>
-        </div>
-      ) : null}
+      <UiDonut
+        center={
+          selectedPosition?.price != null ? (
+            <span className="px-6 text-center font-medium text-sm tabular-nums">
+              {t(($) => $.accountPrice)} : {formatPrecise(selectedPosition.price)}
+            </span>
+          ) : null
+        }
+        key={`donut-${visual}`}
+        label={t(($) => $.accountAllocation)}
+        onSelect={(key) => toggleSelected(key)}
+        selectedKey={selectedKey}
+        size={VISUAL_SIZE}
+        slices={slices.map((slice, index) => ({
+          color: DONUT_COLORS[index % DONUT_COLORS.length] ?? '#3b82f6',
+          key: positionKey(slice),
+          value: slice.currentValue as number,
+        }))}
+      />
     </div>
   )
 
   const gaugeBox = (
     <div className="mx-auto" style={{ height: VISUAL_SIZE, width: VISUAL_SIZE }}>
       {gaugeVolatility !== null ? (
-        <FimsUiGauge value={gaugeVolatility} />
+        <FimsUiGauge key={`gauge-${visual}`} value={gaugeVolatility} />
       ) : (
         <div className="flex h-full w-full items-center justify-center text-center text-muted-foreground text-sm">
           {t(($) => $.accountRiskUnknown)}
@@ -409,15 +315,7 @@ export function SimpleFeatureAccount() {
 
   return (
     <div className="flex flex-col gap-6">
-      <header className="flex items-center gap-3 pt-2">
-        <SimpleUiAvatar name={member?.name ?? '?'} size="lg" />
-        <div className="flex flex-col">
-          <p className="font-semibold text-lg">{member?.name ?? t(($) => $.accountHello)}</p>
-          <p className="text-muted-foreground text-sm">{t(($) => $.accountTotal)}</p>
-        </div>
-      </header>
-
-      <section className="flex flex-col gap-3">
+      <section className="flex flex-col gap-3 pt-2">
         <div className="flex items-center gap-2">
           <p
             className={cn(
@@ -524,12 +422,13 @@ export function SimpleFeatureAccount() {
           </p>
         ) : null}
         <div className="flex flex-col divide-y divide-border overflow-hidden rounded-2xl border border-border bg-card">
-          {positions.map((position) => {
+          {positions.map((position, index) => {
             const key = positionKey(position)
             return (
               <AssetRow
                 hidden={hidden}
                 key={key}
+                onOpen={() => setPanelIndex(index)}
                 onToggle={() => toggleSelected(key)}
                 position={position}
                 selected={selectedKey === key}
@@ -553,19 +452,7 @@ export function SimpleFeatureAccount() {
             <span className="shrink-0">{t(($) => $.accountPerfTitle)}</span>
             {!perfOpen ? (
               <span className="h-10 min-w-0 flex-1">
-                <ResponsiveContainer height="100%" width="100%">
-                  <AreaChart data={historic.data ?? []} margin={{ bottom: 0, left: 0, right: 0, top: 0 }}>
-                    <Area
-                      dataKey="total"
-                      fill={SPARKLINE_COLOR}
-                      fillOpacity={0.15}
-                      isAnimationActive={false}
-                      stroke={SPARKLINE_COLOR}
-                      strokeWidth={1.5}
-                      type="monotone"
-                    />
-                  </AreaChart>
-                </ResponsiveContainer>
+                <UiSparkline color={SPARKLINE_COLOR} points={(historic.data ?? []).map((point) => point.total)} />
               </span>
             ) : null}
             <UiIcon
@@ -585,6 +472,18 @@ export function SimpleFeatureAccount() {
           ) : null}
         </section>
       ) : null}
+
+      <SimpleAssetPanel
+        hidden={hidden}
+        index={panelIndex}
+        onClose={() => setPanelIndex(null)}
+        onIndexChange={setPanelIndex}
+        open={panelIndex !== null}
+        positions={positions}
+        tokens={tokens.data}
+        total={displayedTotal}
+        transactions={transactions}
+      />
     </div>
   )
 }
