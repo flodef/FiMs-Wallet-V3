@@ -584,6 +584,7 @@
     },
     "packages/feature-simple": {
       "name": "@workspace/feature-simple",
+      "version": "0.0.0",
       "dependencies": {
         "@solana/kit": "catalog:",
         "@tanstack/react-query": "catalog:",
@@ -591,6 +592,7 @@
         "@workspace/core": "workspace:*",
         "@workspace/db": "workspace:*",
         "@workspace/db-react": "workspace:*",
+        "@workspace/feature-explorer": "workspace:*",
         "@workspace/feature-fims": "workspace:*",
         "@workspace/feature-portfolio": "workspace:*",
         "@workspace/i18n": "workspace:*",

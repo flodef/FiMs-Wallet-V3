@@ -278,6 +278,61 @@ export async function sheetPrices(token?: string): Promise<SheetPricePoint[]> {
   }
 }
 
+/** Transactions tab: A id, B date (ISO string), C legacy user id, D wallet
+ * address, E movement, F cost, G token, H amount — newest first. This is
+ * the v1 feed verbatim: the ledger table was migrated FROM this tab, so in
+ * degraded mode it serves members their history almost exactly (post-
+ * migration rows and admin edits are missing — honest degradation). Type
+ * stays null: clients re-derive it with the v1 movement/cost rule. */
+export interface SheetTransaction {
+  address: string
+  amount: null | string
+  cost: number
+  createdAt: Date
+  date: Date
+  donationAmount: null
+  donationTarget: null
+  id: number
+  movement: number
+  requestId: null
+  signature: null
+  token: null | string
+  type: null
+  userId: null | number
+}
+
+export async function sheetTransactions(): Promise<SheetTransaction[]> {
+  try {
+    const rows = await fetchSheetTab('Transactions', 'A1:H2000')
+    const transactions: SheetTransaction[] = []
+    for (const row of rows.slice(1)) {
+      const [id, dateCell, userId, address, movement, cost, token, amount] = row
+      const idNumber = Number(id ?? '')
+      const date = new Date(dateCell ?? '')
+      if ((id ?? '') === '' || Number.isNaN(idNumber) || Number.isNaN(date.getTime())) continue
+      transactions.push({
+        address: address ?? '',
+        amount: (amount ?? '') === '' ? null : (amount ?? null),
+        cost: Number(cost ?? '') || 0,
+        createdAt: date,
+        date,
+        donationAmount: null,
+        donationTarget: null,
+        id: idNumber,
+        movement: Number(movement ?? '') || 0,
+        requestId: null,
+        signature: null,
+        token: (token ?? '') === '' ? null : (token ?? null),
+        type: null,
+        userId: (userId ?? '') === '' || Number.isNaN(Number(userId)) ? null : Number(userId),
+      })
+    }
+    return transactions
+  } catch {
+    return []
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Stateless degraded sessions
 // ---------------------------------------------------------------------------

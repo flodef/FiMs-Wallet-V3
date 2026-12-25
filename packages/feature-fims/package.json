@@ -43,7 +43,9 @@
     "./fims-performance": "./src/fims-performance.ts",
     "./fims-portfolio-visuals": "./src/fims-portfolio-visuals.ts",
     "./fims-positions": "./src/fims-positions.ts",
-    "./fims-token-periods": "./src/fims-token-periods.ts"
+    "./fims-token-periods": "./src/fims-token-periods.ts",
+    "./fims-transaction-type": "./src/fims-transaction-type.ts",
+    "./fims-tx-groups": "./src/fims-tx-groups.ts"
   },
   "license": "MIT",
   "name": "@workspace/feature-fims",

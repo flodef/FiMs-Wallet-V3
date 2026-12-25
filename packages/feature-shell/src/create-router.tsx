@@ -45,6 +45,11 @@ const SimpleFeatureInvest = lazy(() =>
 const SimpleFeatureProfile = lazy(() =>
   import('@workspace/feature-simple/simple-feature-profile').then((m) => ({ default: m.SimpleFeatureProfile })),
 )
+const SimpleFeatureTransactions = lazy(() =>
+  import('@workspace/feature-simple/simple-feature-transactions').then((m) => ({
+    default: m.SimpleFeatureTransactions,
+  })),
+)
 const SimpleFeatureSection = lazy(() =>
   import('@workspace/feature-simple/simple-feature-section').then((m) => ({ default: m.SimpleFeatureSection })),
 )
@@ -132,7 +137,7 @@ function getAppRoutes(): RouteObject[] {
       children: [
         { element: <SimpleFeatureAccount />, path: 'account' },
         { element: <SimpleFeatureInvest />, path: 'invest' },
-        { element: <SimpleFeatureSection section="transactions" />, path: 'transactions' },
+        { element: <SimpleFeatureTransactions />, path: 'transactions' },
         { element: <SimpleFeatureSection section="fims" />, path: 'community' },
         { element: <SimpleFeatureProfile />, path: 'profile' },
       ],

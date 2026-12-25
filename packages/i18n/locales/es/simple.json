@@ -63,5 +63,20 @@
   "profileCopied": "Dirección copiada",
   "profileExpertAction": "Cambiar a modo experto",
   "profileExpertBody": "Portafolio completo, red, herramientas avanzadas y todos los ajustes. Puedes volver al modo simple en cualquier momento.",
-  "profileExpertTitle": "Modo experto"
+  "profileExpertTitle": "Modo experto",
+  "txDetailsDonation": "Incluye tontina / donación",
+  "txDetailsExplorer": "Ver en el explorador",
+  "txDetailsLabel": "Detalle de la transacción",
+  "txDetailsRate": "Tipo de cambio ({{token}})",
+  "txEmpty": "Aún no hay transacciones",
+  "txEmptyFiltered": "Ninguna transacción coincide con estos filtros",
+  "txError": "Historial no disponible por ahora: volverá cuando se restablezca la base de datos.",
+  "txFilterMagnitude": "Importe:",
+  "txFilterReset": "Restablecer filtros",
+  "txFilterToken": "Token:",
+  "txFilterYear": "Año:",
+  "txSummaryFees": "Comisiones",
+  "txSummaryProfit": "Beneficio",
+  "txSummaryTitle": "Resumen de transacciones",
+  "txSummaryTotal": "Total"
 }

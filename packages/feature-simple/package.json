@@ -6,6 +6,7 @@
     "@workspace/core": "workspace:*",
     "@workspace/db": "workspace:*",
     "@workspace/db-react": "workspace:*",
+    "@workspace/feature-explorer": "workspace:*",
     "@workspace/feature-fims": "workspace:*",
     "@workspace/feature-portfolio": "workspace:*",
     "@workspace/i18n": "workspace:*",

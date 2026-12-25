@@ -63,5 +63,20 @@
   "profileCopied": "Adresse copiée",
   "profileExpertAction": "Passer en mode expert",
   "profileExpertBody": "Portefeuille complet, réseau, outils avancés et tous les paramètres. Vous pourrez revenir au mode simple à tout moment.",
-  "profileExpertTitle": "Mode expert"
+  "profileExpertTitle": "Mode expert",
+  "txDetailsDonation": "Dont tontine / don",
+  "txDetailsExplorer": "Voir sur l'explorateur",
+  "txDetailsLabel": "Détail de la transaction",
+  "txDetailsRate": "Taux d'échange ({{token}})",
+  "txEmpty": "Aucune transaction pour le moment",
+  "txEmptyFiltered": "Aucune transaction ne correspond à ces filtres",
+  "txError": "Historique indisponible pour le moment — il reviendra dès que la base de données sera rétablie.",
+  "txFilterMagnitude": "Montant :",
+  "txFilterReset": "Réinitialiser les filtres",
+  "txFilterToken": "Jeton :",
+  "txFilterYear": "Année :",
+  "txSummaryFees": "Frais",
+  "txSummaryProfit": "Profit",
+  "txSummaryTitle": "Résumé des transactions",
+  "txSummaryTotal": "Total"
 }

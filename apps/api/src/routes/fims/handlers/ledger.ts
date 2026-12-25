@@ -12,7 +12,14 @@ import {
   users,
 } from '../../../db/schema.js'
 import { withDb } from '../../../db/service.js'
-import { sheetMembers, sheetPrices, sheetTokens, sheetUserHistoric, withDegraded } from '../../../degraded.js'
+import {
+  sheetMembers,
+  sheetPrices,
+  sheetTokens,
+  sheetTransactions,
+  sheetUserHistoric,
+  withDegraded,
+} from '../../../degraded.js'
 import { memberCirculation, memberSummary } from '../../../member-stats.js'
 import {
   isAdminAddress,
@@ -58,17 +65,42 @@ export const handleTransactions = ({
         isAdminAddress(s) ? undefined : or(isNull(users.id), eq(users.isPublic, true), addressLinkedToUser(s)),
     })
     if (privacy) filters.push(privacy)
-    const rows = yield* withDb((db) =>
-      db
-        .select({ tx: transactions })
-        .from(transactions)
-        .leftJoin(users, eq(transactions.userId, users.id))
-        .where(filters.length ? and(...filters) : undefined)
-        .orderBy(desc(transactions.date), desc(transactions.id))
-        .limit(limit)
-        .offset(offset),
+    const signerAddress = Option.getOrNull(signer)
+    return yield* withDegraded(
+      withDb((db) =>
+        db
+          .select({ tx: transactions })
+          .from(transactions)
+          .leftJoin(users, eq(transactions.userId, users.id))
+          .where(filters.length ? and(...filters) : undefined)
+          .orderBy(desc(transactions.date), desc(transactions.id))
+          .limit(limit)
+          .offset(offset),
+      ).pipe(Effect.map((rows) => rows.map((r) => r.tx))),
+      () =>
+        Effect.promise(async () => {
+          // Sheet fallback: the v1 feed the ledger was migrated from.
+          // Visibility mirrors the database path — public members for
+          // everyone, private ones only for themselves and admins, rows
+          // without an owner stay community-public. The sheet is already
+          // newest-first, matching the API ordering.
+          const members = await sheetMembers().catch(() => [])
+          const memberOf = new Map(members.map((m) => [m.id, m]))
+          const admin = signerAddress !== null && isAdminAddress(signerAddress)
+          const rows = await sheetTransactions()
+          return rows
+            .filter((row) => {
+              if (urlParams.address && row.address !== urlParams.address) return false
+              if (urlParams.userId !== undefined && row.userId !== urlParams.userId) return false
+              if (admin) return true
+              if (row.userId === null) return true
+              const owner = memberOf.get(row.userId)
+              if (!owner) return false
+              return owner.isPublic || owner.address === signerAddress
+            })
+            .slice(offset, offset + limit)
+        }),
     )
-    return rows.map((r) => r.tx)
   })
 
 export const handleCreateTransaction = ({ payload }: { payload: Schema.Schema.Type<typeof CreateTransactionBody> }) =>

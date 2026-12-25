@@ -60,5 +60,20 @@
   "profileCopied": "Address copied",
   "profileExpertAction": "Switch to expert mode",
   "profileExpertBody": "Full portfolio, network, advanced tools and every setting. You can come back to simple mode at any time.",
-  "profileExpertTitle": "Expert mode"
+  "profileExpertTitle": "Expert mode",
+  "txDetailsDonation": "Including tontine / donation",
+  "txDetailsExplorer": "View on explorer",
+  "txDetailsLabel": "Transaction details",
+  "txDetailsRate": "Exchange rate ({{token}})",
+  "txEmpty": "No transactions yet",
+  "txEmptyFiltered": "No transaction matches these filters",
+  "txError": "History unavailable for now — it will be back once the database is restored.",
+  "txFilterMagnitude": "Amount:",
+  "txFilterReset": "Reset filters",
+  "txFilterToken": "Token:",
+  "txFilterYear": "Year:",
+  "txSummaryFees": "Fees",
+  "txSummaryProfit": "Profit",
+  "txSummaryTitle": "Transactions summary",
+  "txSummaryTotal": "Total"
 }

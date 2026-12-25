@@ -7,6 +7,7 @@ import {
   sheetMembers,
   sheetPrices,
   sheetTokens,
+  sheetTransactions,
   sheetUserHistoric,
   verifyStatelessSession,
 } from './degraded.js'
@@ -484,6 +485,116 @@ describe('sheetPrices', () => {
 
       // ASSERT
       expect(result).toEqual([])
+    })
+  })
+})
+
+describe('sheetTransactions', () => {
+  beforeEach(() => {
+    process.env['GOOGLE_SPREADSHEET_ID'] = 'test-sheet'
+    process.env['GOOGLE_API_KEY'] = 'test-key'
+    sheetCacheClear()
+  })
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  describe('expected behavior', () => {
+    it('should parse the v1 tab shape keeping the newest-first ordering', async () => {
+      // ARRANGE
+      expect.assertions(7)
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async () =>
+          sheetResponse([
+            ['Id', 'Date', 'Userid', 'Address', 'Movement', 'Cost', 'Token', 'Amount'],
+            ['383', '2026-10-08T00:00:00.000Z', '13', 'addrA', '0', '0', 'FiMs', '-8.5'],
+            ['382', '2026-10-07T00:00:00.000Z', '9', 'addrB', '277.775', '-0.18', 'ZEC', '0.233'],
+          ]),
+        ),
+      )
+
+      // ACT
+      const result = await sheetTransactions()
+
+      // ASSERT
+      expect(result).toHaveLength(2)
+      expect(result[0]?.id).toBe(383)
+      expect(result[0]?.userId).toBe(13)
+      expect(result[0]?.amount).toBe('-8.5')
+      expect(result[0]?.movement).toBe(0)
+      expect(result[1]?.cost).toBe(-0.18)
+      expect(result[0]?.type).toBeNull()
+    })
+
+    it('should keep a zero movement and null a blank token or amount', async () => {
+      // ARRANGE
+      expect.assertions(3)
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async () =>
+          sheetResponse([
+            ['Id', 'Date', 'Userid', 'Address', 'Movement', 'Cost', 'Token', 'Amount'],
+            ['1', '2026-01-01T00:00:00.000Z', '3', 'addrA', '0', '0', '', ''],
+          ]),
+        ),
+      )
+
+      // ACT
+      const result = await sheetTransactions()
+
+      // ASSERT
+      expect(result).toHaveLength(1)
+      expect(result[0]?.token).toBeNull()
+      expect(result[0]?.amount).toBeNull()
+    })
+  })
+
+  describe('unexpected behavior', () => {
+    beforeEach(() => {
+      vi.spyOn(console, 'log').mockImplementation(() => {})
+    })
+
+    afterEach(() => {
+      vi.restoreAllMocks()
+    })
+
+    it('should return an empty array when the tab fetch fails', async () => {
+      // ARRANGE
+      expect.assertions(1)
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async () => new Response('nope', { status: 404 })),
+      )
+
+      // ACT
+      const result = await sheetTransactions()
+
+      // ASSERT
+      expect(result).toEqual([])
+    })
+
+    it('should skip rows without a valid id or date', async () => {
+      // ARRANGE
+      expect.assertions(1)
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async () =>
+          sheetResponse([
+            ['Id', 'Date', 'Userid', 'Address', 'Movement', 'Cost', 'Token', 'Amount'],
+            ['abc', '2026-01-01T00:00:00.000Z', '3', 'addrA', '1', '0', 'FiMs', '1'],
+            ['2', 'not-a-date', '3', 'addrA', '1', '0', 'FiMs', '1'],
+            ['3', '2026-01-01T00:00:00.000Z', '3', 'addrA', '1', '0', 'FiMs', '1'],
+          ]),
+        ),
+      )
+
+      // ACT
+      const result = await sheetTransactions()
+
+      // ASSERT
+      expect(result).toHaveLength(1)
     })
   })
 })

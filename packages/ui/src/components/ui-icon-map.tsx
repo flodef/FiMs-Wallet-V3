@@ -19,6 +19,7 @@ import {
   LucideCoins,
   LucideCopy,
   LucideCopyCheck,
+  LucideCreditCard,
   LucideExternalLink,
   LucideEye,
   LucideEyeOff,
@@ -27,9 +28,11 @@ import {
   LucideHammer,
   LucideHandCoins,
   LucideHardDrive,
+  LucideHeart,
   LucideImage,
   LucideImport,
   LucideKeyRound,
+  LucideLandmark,
   LucideLayoutDashboard,
   LucideLetterText,
   LucideLifeBuoy,
@@ -80,6 +83,7 @@ export type UiIconName =
   | 'coins'
   | 'copy'
   | 'copyCheck'
+  | 'creditCard'
   | 'dashboard'
   | 'delete'
   | 'derive'
@@ -90,10 +94,12 @@ export type UiIconName =
   | 'eyeOff'
   | 'hammer'
   | 'handCoins'
+  | 'heart'
   | 'hardware'
   | 'image'
   | 'import'
   | 'key'
+  | 'landmark'
   | 'help'
   | 'menu'
   | 'mnemonic'
@@ -137,6 +143,7 @@ const uiIconMap = new Map<UiIconName, UiIconLucide>()
   .set('coins', LucideCoins)
   .set('copy', LucideCopy)
   .set('copyCheck', LucideCopyCheck)
+  .set('creditCard', LucideCreditCard)
   .set('dashboard', LucideLayoutDashboard)
   .set('delete', LucideTrash)
   .set('derive', LucideLetterText)
@@ -146,12 +153,14 @@ const uiIconMap = new Map<UiIconName, UiIconLucide>()
   .set('externalLink', LucideExternalLink)
   .set('eyeOff', LucideEyeOff)
   .set('hammer', LucideHammer)
+  .set('heart', LucideHeart)
   .set('help', LucideLifeBuoy)
   .set('handCoins', LucideHandCoins)
   .set('hardware', LucideHardDrive)
   .set('image', LucideImage)
   .set('import', LucideImport)
   .set('key', LucideKeyRound)
+  .set('landmark', LucideLandmark)
   .set('menu', LucideMoreVertical)
   .set('mnemonic', LucideNotepadText)
   .set('more', LucideMoreVertical)
