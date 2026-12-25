@@ -150,7 +150,7 @@
   "profileVisibilityPrivate": "Ton profil est privé : les autres membres ne te voient pas.",
   "profileVisibilityPublic": "Ton profil est public : les autres membres voient ton pseudo et ton adresse.",
   "profileWalletAdd": "Ajouter un wallet",
-  "profileWalletCurrent": "actif",
+  "profileWalletCurrent": "Actif",
   "profileWalletsTitle": "Mes wallets",
   "txDetailsDonation": "Dont tontine / don",
   "txDetailsExplorer": "Voir sur l'explorateur",
