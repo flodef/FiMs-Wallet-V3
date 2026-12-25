@@ -423,6 +423,9 @@ function TxDetailsDrawer({
             >
               {format(shown.movement)}
             </p>
+            <Button aria-label={t(($) => $.assetClose)} onClick={onClose} size="icon" variant="ghost">
+              <UiIcon icon="x" />
+            </Button>
           </header>
 
           <dl className="flex flex-col gap-2.5">

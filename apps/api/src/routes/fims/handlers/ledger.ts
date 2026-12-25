@@ -13,6 +13,8 @@ import {
 } from '../../../db/schema.js'
 import { withDb } from '../../../db/service.js'
 import {
+  sheetDashboard,
+  sheetHistoric,
   sheetMembers,
   sheetPrices,
   sheetTokens,
@@ -264,7 +266,12 @@ export const handleHistoric = ({
   urlParams: { limit?: number | undefined; offset?: number | undefined }
 }) => {
   const { limit, offset } = pageParams(urlParams)
-  return withDb((db) => db.select().from(historic).orderBy(asc(historic.date)).limit(limit).offset(offset))
+  return withDegraded(
+    withDb((db) => db.select().from(historic).orderBy(asc(historic.date)).limit(limit).offset(offset)),
+    // Sheet fallback: the Historic tab (A date, B invested, D assets) —
+    // public community data, ascending like the database ordering.
+    () => Effect.promise(async () => (await sheetHistoric()).slice(offset, offset + limit)),
+  )
 }
 
 export const handleUserHistoric = ({
@@ -402,7 +409,12 @@ export const handlePrices = ({
 }
 
 export const handleDashboard = () =>
-  withDb((db) => db.select().from(dashboardMetrics).orderBy(asc(dashboardMetrics.label)))
+  withDegraded(
+    withDb((db) => db.select().from(dashboardMetrics).orderBy(asc(dashboardMetrics.label))),
+    // Sheet fallback: the Dashboard tab the metrics were migrated from —
+    // public community data, no visibility rule.
+    () => Effect.promise(async () => sheetDashboard()),
+  )
 
 // Public aggregate: member token circulation (FSOL / FiMs / FLiP) — the
 // ledger replacement for the sheet's FiMsData counts the Dashboard reads.

@@ -233,6 +233,7 @@ function AssetInfoView({
 export function SimpleAssetPanel({
   hidden,
   index,
+  infoOnly = false,
   onClose,
   onIndexChange,
   open,
@@ -243,6 +244,10 @@ export function SimpleAssetPanel({
 }: {
   hidden: boolean
   index: null | number
+  // Community usage: fund tokens carry no member holdings, so the details
+  // view (units/invested) is meaningless — open straight on the info view
+  // and hide the navigation back to details.
+  infoOnly?: boolean
   onClose: () => void
   onIndexChange: (index: number) => void
   open: boolean
@@ -253,11 +258,11 @@ export function SimpleAssetPanel({
 }) {
   const { t } = useTranslation('simple')
   const { formatPrecise } = useFimsCurrency()
-  const [view, setView] = useState<'details' | 'info'>('details')
+  const [view, setView] = useState<'details' | 'info'>(infoOnly ? 'info' : 'details')
   const [lastOpen, setLastOpen] = useState(open)
   if (lastOpen !== open) {
     setLastOpen(open)
-    if (!open) setView('details')
+    if (!open) setView(infoOnly ? 'info' : 'details')
   }
 
   // Keep the last non-null position through the close animation: the
@@ -357,19 +362,21 @@ export function SimpleAssetPanel({
             )}
           </div>
 
-          <footer className="shrink-0 border-border border-t px-4 py-3">
-            {view === 'details' ? (
-              <Button className="w-full" onClick={() => setView('info')} variant="outline">
-                {t(($) => $.assetLearnMore)}
-                <UiIcon className="ml-1 h-4 w-4" icon="chevronRight" />
-              </Button>
-            ) : (
-              <Button className="w-full" onClick={() => setView('details')} variant="outline">
-                <UiIcon className="mr-1 h-4 w-4" icon="chevronLeft" />
-                {t(($) => $.assetBack)}
-              </Button>
-            )}
-          </footer>
+          {infoOnly ? null : (
+            <footer className="shrink-0 border-border border-t px-4 py-3">
+              {view === 'details' ? (
+                <Button className="w-full" onClick={() => setView('info')} variant="outline">
+                  {t(($) => $.assetLearnMore)}
+                  <UiIcon className="ml-1 h-4 w-4" icon="chevronRight" />
+                </Button>
+              ) : (
+                <Button className="w-full" onClick={() => setView('details')} variant="outline">
+                  <UiIcon className="mr-1 h-4 w-4" icon="chevronLeft" />
+                  {t(($) => $.assetBack)}
+                </Button>
+              )}
+            </footer>
+          )}
         </div>
       ) : null}
     </UiDrawer>

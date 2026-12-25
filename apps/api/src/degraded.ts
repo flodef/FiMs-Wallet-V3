@@ -333,6 +333,60 @@ export async function sheetTransactions(): Promise<SheetTransaction[]> {
   }
 }
 
+/** Dashboard tab: row 1 is a "Last updated" notice, then one row per metric
+ * (A label, B value, C ratio) — the v1 community dashboard verbatim. */
+export interface SheetDashboardMetric {
+  label: string
+  ratio: number | null
+  value: number
+}
+
+export async function sheetDashboard(): Promise<SheetDashboardMetric[]> {
+  try {
+    const rows = await fetchSheetTab('Dashboard', 'A1:C30')
+    const metrics: SheetDashboardMetric[] = []
+    for (const row of rows.slice(1)) {
+      const [label, value, ratio] = row
+      const valueNumber = Number(value ?? '')
+      if (!label || (value ?? '') === '' || Number.isNaN(valueNumber)) continue
+      metrics.push({ label, ratio: numberOrNull(ratio), value: valueNumber })
+    }
+    return metrics
+  } catch {
+    return []
+  }
+}
+
+/** Historic tab: A date serial, B invested, C gains, D assets (the treasury
+ * total). Rows newest-first in the sheet; the API contract is ascending. */
+export interface SheetHistoricPoint {
+  date: Date
+  invested: number
+  treasury: number | null
+}
+
+export async function sheetHistoric(): Promise<SheetHistoricPoint[]> {
+  try {
+    const rows = await fetchSheetTab('Historic', 'A1:D2000')
+    const points: SheetHistoricPoint[] = []
+    for (const row of rows.slice(1)) {
+      const [serial, invested, , assets] = row
+      const date = sheetSerialDate(serial)
+      if (!date) continue
+      const investedNumber = Number(invested ?? '')
+      const assetsNumber = Number(assets ?? '')
+      points.push({
+        date,
+        invested: Number.isNaN(investedNumber) ? 0 : investedNumber,
+        treasury: (assets ?? '') === '' || Number.isNaN(assetsNumber) ? null : assetsNumber,
+      })
+    }
+    return points.sort((a, b) => a.date.getTime() - b.date.getTime())
+  } catch {
+    return []
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Stateless degraded sessions
 // ---------------------------------------------------------------------------
