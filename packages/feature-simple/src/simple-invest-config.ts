@@ -12,7 +12,7 @@ import type { UiIconName } from '@workspace/ui/components/ui-icon-map'
 
 export type SimpleInvestCategoryId = 'fund' | 'performance' | 'secure' | 'top'
 
-export type SimpleInvestKind = 'earn' | 'swap' | 'wrapped'
+export type SimpleInvestKind = 'basket' | 'earn' | 'info' | 'swap' | 'wrapped'
 
 export interface SimpleInvestCategory {
   color: string
@@ -35,16 +35,46 @@ export interface SimpleInvestTarget {
   symbol: string
 }
 
-// Swappable catalog — curated, ordered by risk inside each category. Yield
-// products and custodial shares join dynamically at runtime.
+// Swappable catalog — curated per the product spec: Secure = EUR/USD
+// stablecoins, Top = BTC/ETH/XRP, Performance = JUPSOL/ZEC/HYPE (SOL and JUP
+// sit in the same volatility band and belong there too).
 export const SIMPLE_INVEST_SWAPS: readonly SimpleInvestTarget[] = [
+  { category: 'secure', kind: 'swap', symbol: 'EURC' },
+  { category: 'secure', kind: 'swap', symbol: 'USDC' },
+  { category: 'secure', kind: 'swap', symbol: 'USDG' },
+  { category: 'secure', kind: 'swap', symbol: 'USDT' },
   { category: 'top', kind: 'swap', symbol: 'xBTC' },
   { category: 'top', kind: 'swap', symbol: 'ETH' },
-  { category: 'performance', kind: 'swap', symbol: 'SOL' },
+  { category: 'top', kind: 'swap', symbol: 'wXRP' },
   { category: 'performance', kind: 'swap', symbol: 'JUPSOL' },
-  { category: 'performance', kind: 'swap', symbol: 'JUP' },
-  { category: 'performance', kind: 'swap', symbol: 'HYPE' },
   { category: 'performance', kind: 'swap', symbol: 'ZEC' },
+  { category: 'performance', kind: 'swap', symbol: 'HYPE' },
+  { category: 'performance', kind: 'swap', symbol: 'SOL' },
+  { category: 'performance', kind: 'swap', symbol: 'JUP' },
+]
+
+// Jupiter baskets are not tradable SPL tokens — they are minted inside
+// Jupiter's own UI, so the beginner wallet deep-links instead of quoting.
+export interface SimpleInvestBasket {
+  composition: string
+  name: string
+  slug: string
+  url: string
+}
+
+export const SIMPLE_INVEST_BASKETS: readonly SimpleInvestBasket[] = [
+  {
+    composition: 'cbBTC 76% · ETH 15% · wXRP 4% · SOL 3% · HYPE 1% · ZEC 1%',
+    name: 'Crypto 6',
+    slug: 'crypto-6',
+    url: 'https://jup.ag/spot/baskets/crypto-6',
+  },
+  {
+    composition: 'jlUSDC 25% · ONyc 25% · PRIME 25% · PST 25%',
+    name: '4USD+',
+    slug: '4usd-plus',
+    url: 'https://jup.ag/spot/baskets/4usd-plus',
+  },
 ]
 
 export function simpleInvestMint(symbol: string, rowAddress: null | string | undefined): null | string {

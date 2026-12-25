@@ -26,7 +26,14 @@ export const transactionType = pgEnum('transaction_type', [
   'cex_out',
 ])
 
-export const addressBookType = pgEnum('address_book_type', ['nexo', 'coinbase', 'binance', 'fimseur', 'other'])
+export const addressBookType = pgEnum('address_book_type', [
+  'nexo',
+  'coinbase',
+  'binance',
+  'jupiter',
+  'fimseur',
+  'other',
+])
 
 export const voteStatus = pgEnum('vote_status', ['draft', 'open', 'closed'])
 

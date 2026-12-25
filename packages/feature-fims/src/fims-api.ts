@@ -146,7 +146,7 @@ export interface FimsUserAddress {
   userId: number
 }
 
-export type FimsAddressBookType = 'binance' | 'coinbase' | 'fimseur' | 'nexo' | 'other'
+export type FimsAddressBookType = 'binance' | 'coinbase' | 'fimseur' | 'jupiter' | 'nexo' | 'other'
 
 export interface FimsAddressBookEntry {
   address: string

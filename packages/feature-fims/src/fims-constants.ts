@@ -38,6 +38,7 @@ export const FIMS_KNOWN_MINTS: Readonly<Record<string, string>> = {
   USDC: MINT_USDC,
   USDS: MINT_USDS,
   USDT: MINT_USDT,
+  wXRP: '6UpQcMAb5xMzxc7ZfPaVMgx3KqsvKZdT5U718BzD5We2',
   xBTC: 'CtzPWv73Sn1dMGVU3ZtLv9yWSyUAanBni19YWDaznnkn',
   ZEC: 'A7bdiYdS5GjqGFtxf17ppRHtDKPkkRqbKtR27dxvQXaS',
 }

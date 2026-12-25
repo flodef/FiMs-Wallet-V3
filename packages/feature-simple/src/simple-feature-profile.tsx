@@ -1,3 +1,5 @@
+import { useAccountSetActive } from '@workspace/db-react/use-account-set-active'
+import { useAccountsLive } from '@workspace/db-react/use-accounts-live'
 import { useSetting } from '@workspace/db-react/use-setting'
 import {
   useFimsAddressBook,
@@ -20,6 +22,7 @@ import { ellipsify } from '@workspace/ui/lib/ellipsify'
 import { toastError } from '@workspace/ui/lib/toast-error'
 import { toastSuccess } from '@workspace/ui/lib/toast-success'
 import { useMemo, useState } from 'react'
+import { useNavigate } from 'react-router'
 import { useSimpleAccount } from './simple-shell.tsx'
 import { SimpleUiAvatar } from './simple-ui-avatar.tsx'
 import { useSimplePortfolio } from './use-simple-portfolio.ts'
@@ -304,49 +307,75 @@ function ProfileDirectory() {
   )
 }
 
-// ─── Wallets — the member's linked addresses, read-only in beginner mode ────
+// ─── Wallets — the app's own accounts: switch active, add through onboarding
 function ProfileWallets() {
   const account = useSimpleAccount()
   const { t } = useTranslation('simple')
+  const accounts = useAccountsLive()
+  const setActive = useAccountSetActive()
+  const navigate = useNavigate()
   const portfolio = useSimplePortfolio(account)
-  const member = portfolio.member
-  if (!member) return null
-  const addresses = member.addresses && member.addresses.length > 0 ? member.addresses : [member.address]
+  const linked = new Set(portfolio.member?.addresses ?? [])
+
+  async function activate(id: string) {
+    try {
+      await setActive.mutateAsync({ id })
+    } catch (error) {
+      toastError(error)
+    }
+  }
 
   return (
     <section className="flex flex-col gap-3 rounded-2xl border border-border bg-card p-4">
       <h2 className="font-semibold text-base">{t(($) => $.profileWalletsTitle)}</h2>
       <ul className="flex flex-col divide-y">
-        {addresses.map((address) => (
-          <li className="flex items-center gap-2 py-2" key={address}>
-            <UiIcon className="size-4 shrink-0 text-muted-foreground" icon="wallet" />
-            <span className="min-w-0 flex-1 truncate text-sm tabular-nums">{ellipsify(address, 6)}</span>
-            {address === account.publicKey ? (
-              <span className="rounded-full bg-primary/10 px-2 py-0.5 text-primary text-xs">
-                {t(($) => $.profileWalletCurrent)}
-              </span>
-            ) : null}
-            <button
-              aria-label={t(($) => $.profileCopyAddress)}
-              className="text-muted-foreground transition-colors hover:text-foreground"
-              onClick={async () => {
-                await navigator.clipboard.writeText(address)
-                toastSuccess(t(($) => $.profileCopied))
-              }}
-              type="button"
-            >
-              <UiIcon className="size-4" icon="copy" />
-            </button>
-          </li>
-        ))}
+        {accounts.map((item) => {
+          const isActive = item.id === account.id
+          return (
+            <li className="flex items-center gap-2 py-2" key={item.id}>
+              <UiIcon className="size-4 shrink-0 text-muted-foreground" icon="wallet" />
+              <button
+                className="flex min-w-0 flex-1 flex-col text-left disabled:cursor-default"
+                disabled={isActive}
+                onClick={() => activate(item.id)}
+                type="button"
+              >
+                <span className="truncate font-medium text-sm">{item.name}</span>
+                <span className="text-muted-foreground text-xs tabular-nums">{ellipsify(item.publicKey, 6)}</span>
+              </button>
+              {linked.has(item.publicKey) ? (
+                <span className="rounded-full bg-green-500/10 px-2 py-0.5 text-green-600 text-xs dark:text-green-400">
+                  FiMs
+                </span>
+              ) : null}
+              {isActive ? (
+                <span className="rounded-full bg-primary/10 px-2 py-0.5 text-primary text-xs">
+                  {t(($) => $.profileWalletCurrent)}
+                </span>
+              ) : (
+                <UiIcon className="size-4 shrink-0 text-muted-foreground" icon="chevronRight" />
+              )}
+            </li>
+          )
+        })}
       </ul>
-      <p className="text-muted-foreground text-xs">{t(($) => $.profileWalletsHint)}</p>
+      <Button onClick={() => navigate('/onboarding')} variant="outline">
+        <UiIcon className="mr-1.5 size-4" icon="plus" />
+        {t(($) => $.profileWalletAdd)}
+      </Button>
     </section>
   )
 }
 
 // ─── Address book — withdrawal destinations (CEX & cie) ─────────────────────
-const ADDRESS_BOOK_TYPES: readonly FimsAddressBookType[] = ['coinbase', 'nexo', 'binance', 'fimseur', 'other']
+const ADDRESS_BOOK_TYPES: readonly FimsAddressBookType[] = [
+  'coinbase',
+  'nexo',
+  'binance',
+  'jupiter',
+  'fimseur',
+  'other',
+]
 
 function ProfileAddressBook() {
   const account = useSimpleAccount()
@@ -478,6 +507,8 @@ function typeLabel(type: FimsAddressBookType): string {
       return 'Nexo'
     case 'binance':
       return 'Binance'
+    case 'jupiter':
+      return 'Jupiter'
     case 'fimseur':
       return 'FiMs'
     case 'other':

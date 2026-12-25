@@ -147,6 +147,13 @@
       "tag": "0020_meetings",
       "version": "7",
       "when": 1795815450415
+    },
+    {
+      "breakpoints": true,
+      "idx": 21,
+      "tag": "0021_address_book_jupiter",
+      "version": "7",
+      "when": 1798166477642
     }
   ],
   "version": "7"

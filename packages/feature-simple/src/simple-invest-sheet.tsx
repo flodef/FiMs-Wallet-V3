@@ -29,8 +29,9 @@ import { SimpleUiTokenIcon } from './simple-ui-token-icon.tsx'
 // invest flow, resolved per kind — swaps carry the output mint, épargne the
 // earn product, custodial shares the wrapped config entry.
 export interface SimpleInvestSelection {
+  basket?: { composition: string; name: string; slug: string; url: string }
   description: null | string
-  kind: 'earn' | 'swap' | 'wrapped'
+  kind: 'basket' | 'earn' | 'info' | 'swap' | 'wrapped'
   label: string
   mint: null | string
   priceEur: null | number
@@ -101,9 +102,15 @@ function SimpleInvestFlow({
   const stableSources = useMemo(
     () =>
       balances.filter(
-        (item) => item.balance > 0n && (fixedInputMint ? item.mint === fixedInputMint : STABLE_MINTS.has(item.mint)),
+        (item) =>
+          item.balance > 0n &&
+          (fixedInputMint
+            ? item.mint === fixedInputMint
+            : // Swapping EURC into EURC is a no-op — the target mint itself
+              // never appears as a source.
+              STABLE_MINTS.has(item.mint) && item.mint !== selection.mint),
       ),
-    [balances, fixedInputMint],
+    [balances, fixedInputMint, selection.mint],
   )
   const [pickedMint, setPickedMint] = useState<null | string>(null)
   const inputToken = useMemo(() => {
@@ -225,6 +232,11 @@ function SimpleInvestFlow({
     }
   }
 
+  // Non-investable kinds short-circuit the flow: baskets are minted in
+  // Jupiter's own UI (deep-link) and fund shares explain their acquisition
+  // path. Both render inside the same drawer shell.
+  const isExternal = selection.kind === 'basket' || selection.kind === 'info'
+
   const inputSymbol = useMemo(() => {
     if (inputToken) {
       return (
@@ -256,9 +268,33 @@ function SimpleInvestFlow({
       </div>
 
       <div className="flex-1 space-y-4 overflow-y-auto p-4">
-        {selection.description ? <p className="text-muted-foreground text-sm">{selection.description}</p> : null}
+        {selection.kind === 'basket' && selection.basket ? (
+          <div className="space-y-4">
+            <p className="text-muted-foreground text-sm">{t(($) => $.investBasketBody)}</p>
+            <div className="rounded-xl bg-muted/50 p-3 text-sm">
+              <p className="mb-1 font-medium text-muted-foreground text-xs">{t(($) => $.investBasketComposition)}</p>
+              <p className="font-medium">{selection.basket.composition}</p>
+            </div>
+            <Button
+              className="w-full"
+              onClick={() => window.open(selection.basket?.url, '_blank', 'noopener,noreferrer')}
+            >
+              <UiIcon className="mr-2 inline size-4" icon="externalLink" />
+              {t(($) => $.investBasketAction)}
+            </Button>
+          </div>
+        ) : selection.kind === 'info' ? (
+          <div className="space-y-4">
+            {selection.description ? <p className="text-muted-foreground text-sm">{selection.description}</p> : null}
+            <p className="text-muted-foreground text-sm">{t(($) => $.investFlipBody)}</p>
+          </div>
+        ) : null}
 
-        {signature ? (
+        {!isExternal && selection.description ? (
+          <p className="text-muted-foreground text-sm">{selection.description}</p>
+        ) : null}
+
+        {isExternal ? null : signature ? (
           <div className="space-y-4 py-6 text-center">
             <UiIcon className="mx-auto size-12 text-green-500" icon="checkCircle" />
             <p className="font-semibold text-lg">{t(($) => $.investSuccess)}</p>
@@ -386,7 +422,7 @@ function SimpleInvestFlow({
         )}
       </div>
 
-      {!signature ? (
+      {!signature && !isExternal ? (
         <div className="border-t p-4">
           <Button className="w-full" disabled={blocked} onClick={() => void handleInvest()}>
             {pending ? (

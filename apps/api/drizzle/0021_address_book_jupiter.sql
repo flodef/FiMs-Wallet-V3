@@ -1,0 +1,1 @@
+ALTER TYPE "public"."address_book_type" ADD VALUE 'jupiter' BEFORE 'fimseur';

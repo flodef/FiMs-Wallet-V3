@@ -135,7 +135,7 @@ export class MemberCirculation extends Schema.Class<MemberCirculation>('MemberCi
   FSOL: CirculationBucket,
 }) {}
 
-export const AddressBookType = Schema.Literal('nexo', 'coinbase', 'binance', 'fimseur', 'other')
+export const AddressBookType = Schema.Literal('nexo', 'coinbase', 'binance', 'jupiter', 'fimseur', 'other')
 
 export class AddressBookEntry extends Schema.Class<AddressBookEntry>('AddressBookEntry')({
   address: Schema.String,
