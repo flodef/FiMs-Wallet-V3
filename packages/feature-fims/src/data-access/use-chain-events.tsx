@@ -25,7 +25,7 @@ export function useChainEvents() {
       // day for zero benefit. Visibility change fires a catch-up tick anyway.
       if (document.visibilityState === 'hidden') return
       try {
-        const res = await fetch(`${endpoint}/chain/events?after=${cursor.current}`, {
+        const res = await fetch(`${endpoint}/fims/chain/events?after=${cursor.current}`, {
           signal: AbortSignal.timeout(15_000),
         })
         if (!res.ok) return

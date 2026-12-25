@@ -4,10 +4,12 @@ import {
   useFimsDashboard,
   useFimsHistoric,
   useFimsMeetings,
+  useFimsSignIn,
   useFimsTokens,
   useFimsVotes,
 } from '@workspace/feature-fims/data-access/use-fims'
 import { useFimsCurrency } from '@workspace/feature-fims/data-access/use-fims-currency'
+import { FimsApiError } from '@workspace/feature-fims/fims-api'
 import { FIMS_AUDIT_URL } from '@workspace/feature-fims/fims-constants'
 import { formatDate, formatShortCurrency } from '@workspace/feature-fims/fims-format'
 import { FimsUiGauge } from '@workspace/feature-fims/fims-ui-gauge'
@@ -373,9 +375,11 @@ export function SimpleFeatureCommunity() {
             </div>
           ))
         ) : (
-          <p className="px-4 pt-1 pb-4 text-muted-foreground text-sm">
-            {meetings.isError ? t(($) => $.communityMembersOnly) : t(($) => $.communityMeetingsEmpty)}
-          </p>
+          <MemberGate
+            emptyText={t(($) => $.communityMeetingsEmpty)}
+            error={meetings.error}
+            pending={meetings.isPending}
+          />
         )}
       </section>
 
@@ -420,9 +424,7 @@ export function SimpleFeatureCommunity() {
               )
             })
         ) : (
-          <p className="px-4 pt-1 pb-4 text-muted-foreground text-sm">
-            {votes.isError ? t(($) => $.communityMembersOnly) : t(($) => $.communityVotesEmpty)}
-          </p>
+          <MemberGate emptyText={t(($) => $.communityVotesEmpty)} error={votes.error} pending={votes.isPending} />
         )}
       </section>
 
@@ -450,6 +452,43 @@ export function SimpleFeatureCommunity() {
         total={totalValue}
         transactions={{ isError: true }}
       />
+    </div>
+  )
+}
+
+// Member-only sections (meetings, votes): reads never trigger a wallet
+// popup, so an anonymous visitor — or a member who never signed in — gets
+// the sign-in call to action. One explicit tap mints a session token and
+// every FiMs query refetches with it. Non-auth errors mean the data itself
+// is unavailable (degraded mode cannot reconstruct votes), a different
+// message — pretending a sign-in would fix it would be a lie.
+function MemberGate({ emptyText, error, pending }: { emptyText: string; error: Error | null; pending: boolean }) {
+  if (pending) {
+    return (
+      <div className="flex flex-col gap-2 px-4 pt-1 pb-4">
+        <Skeleton className="h-4 w-3/4" />
+        <Skeleton className="h-4 w-1/2" />
+      </div>
+    )
+  }
+  const account = useSimpleAccount()
+  const { t } = useTranslation('simple')
+  const signIn = useFimsSignIn(account)
+  if (!error) {
+    return <p className="px-4 pt-1 pb-4 text-muted-foreground text-sm">{emptyText}</p>
+  }
+  const isAuth = error instanceof FimsApiError && (error.status === 401 || error.status === 403)
+  const canSign = account.type !== 'Watched'
+  return (
+    <div className="flex flex-col gap-2 px-4 pt-1 pb-4">
+      <p className="text-muted-foreground text-sm">
+        {isAuth ? t(($) => $.communityMembersOnly) : t(($) => $.communityUnavailable)}
+      </p>
+      {isAuth && canSign ? (
+        <Button className="self-start" disabled={signIn.isPending} onClick={() => signIn.mutate()} variant="outline">
+          {signIn.isPending ? t(($) => $.accountSignInPending) : t(($) => $.accountSignInAction)}
+        </Button>
+      ) : null}
     </div>
   )
 }
