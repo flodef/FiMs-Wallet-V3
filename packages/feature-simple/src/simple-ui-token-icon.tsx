@@ -10,10 +10,12 @@ const FUND_LOGO_SYMBOLS = new Set(['FiMs', 'FLiP', 'FSOL', 'Euro'])
 const fundLogoUrl = (symbol: string) => `https://raw.githubusercontent.com/flodef/FiMs-Token/main/${symbol}.png`
 
 export function SimpleUiTokenIcon({
+  className = 'h-11 w-11',
   icon,
   mint,
   symbol,
 }: {
+  className?: string
   icon?: null | string
   mint?: null | string
   symbol: string
@@ -44,7 +46,7 @@ export function SimpleUiTokenIcon({
     return (
       <img
         alt=""
-        className="h-11 w-11 shrink-0 rounded-full bg-muted object-cover"
+        className={cn(className, 'shrink-0 rounded-full bg-muted object-cover')}
         key={src}
         onError={() => setFailedCount((count) => count + 1)}
         src={src}
@@ -54,7 +56,8 @@ export function SimpleUiTokenIcon({
   return (
     <div
       className={cn(
-        'flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-muted font-semibold text-muted-foreground',
+        className,
+        'flex shrink-0 items-center justify-center rounded-full bg-muted font-semibold text-muted-foreground',
       )}
     >
       {symbol.slice(0, 1)}

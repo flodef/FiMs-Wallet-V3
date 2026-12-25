@@ -49,17 +49,18 @@ const earnTokenSchema = z.object({
 
 // Pool state (exchange rates + supply APY) for one épargne product. Rates
 // drift upward with yield — 60s staleness only moves the quote by dust.
-export function useFimsEarnPool(product: FimsEarnProduct) {
+export function useFimsEarnPool(product: FimsEarnProduct | null) {
   return useQuery({
+    enabled: !!product,
     queryFn: async (): Promise<FimsEarnPool> => {
       const res = await fetch(`${JUPITER_EARN_API}/tokens`)
       if (!res.ok) {
         throw new Error(`Jupiter earn tokens failed: ${res.status}`)
       }
       const rows = z.array(earnTokenSchema).parse(await res.json())
-      const row = rows.find((r) => r.address === product.mint)
+      const row = rows.find((r) => r.address === product?.mint)
       if (!row) {
-        throw new Error(`${product.symbol} not found in Jupiter earn tokens`)
+        throw new Error(`${product?.symbol ?? '?'} not found in Jupiter earn tokens`)
       }
       return {
         convertToAssets: BigInt(row.convertToAssets),
@@ -67,7 +68,7 @@ export function useFimsEarnPool(product: FimsEarnProduct) {
         rateBps: Number(row.totalRate),
       }
     },
-    queryKey: ['fims', 'earn-pool', product.mint],
+    queryKey: ['fims', 'earn-pool', product?.mint],
     staleTime: 60_000,
   })
 }

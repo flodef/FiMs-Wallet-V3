@@ -24,6 +24,7 @@ import {
   LucideEye,
   LucideEyeOff,
   LucideGauge,
+  LucideGem,
   LucideGlobe,
   LucideHammer,
   LucideHandCoins,
@@ -47,9 +48,11 @@ import {
   type LucideProps,
   LucideReceiptText,
   LucideRefreshCcw,
+  LucideRocket,
   LucideSave,
   LucideSearch,
   LucideSettings,
+  LucideShield,
   LucideTrash,
   LucideUmbrella,
   LucideUploadCloud,
@@ -90,6 +93,7 @@ export type UiIconName =
   | 'edit'
   | 'explorer'
   | 'gauge'
+  | 'gem'
   | 'externalLink'
   | 'eyeOff'
   | 'hammer'
@@ -108,9 +112,11 @@ export type UiIconName =
   | 'plus'
   | 'portfolio'
   | 'refresh'
+  | 'rocket'
   | 'save'
   | 'search'
   | 'settings'
+  | 'shield'
   | 'sidebar'
   | 'sidebarClose'
   | 'swap'
@@ -150,6 +156,7 @@ const uiIconMap = new Map<UiIconName, UiIconLucide>()
   .set('edit', LucidePencil)
   .set('explorer', LucideGlobe)
   .set('gauge', LucideGauge)
+  .set('gem', LucideGem)
   .set('externalLink', LucideExternalLink)
   .set('eyeOff', LucideEyeOff)
   .set('hammer', LucideHammer)
@@ -168,11 +175,13 @@ const uiIconMap = new Map<UiIconName, UiIconLucide>()
   .set('plus', LucidePlus)
   .set('portfolio', LucidePieChart)
   .set('refresh', LucideRefreshCcw)
+  .set('rocket', LucideRocket)
   .set('save', LucideSave)
   .set('sidebar', LucidePanelRight)
   .set('sidebarClose', LucidePanelRightClose)
   .set('search', LucideSearch)
   .set('settings', LucideSettings)
+  .set('shield', LucideShield)
   .set('swap', LucideArrowLeftRight)
   .set('tools', LucideHammer)
   .set('transactions', LucideReceiptText)
